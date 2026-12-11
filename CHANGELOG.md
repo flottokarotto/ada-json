@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-11
+
+### Added
+- Public `Ada_JSON.Utility` child package (`Escape_String`, `Escape_Non_ASCII_String`, `Un_Escape_String`).
+- `Circular_Reference` exception and iterative cycle detection in `Set_Field` and `Append`.
+
+### Fixed
+- Handle ASCII DEL (`0x7F`) as a valid unescaped character in `Parse_String_Token`.
+- Validate RFC 3629 UTF-8 in string constructors (`Create`), object keys (`Set_Field`), serializer (`Write`), and `Ada_JSON.Utility.Escape_String` (raising `Invalid_JSON_Stream`).
+- Iterate over a field snapshot in `Map_JSON_Object` and `Gen_Map_JSON_Object` so callbacks can safely mutate the object.
+- Pin GitHub Actions CI runner (`ubuntu-26.04`), action commit SHAs, Alire (`2.1.1`), and toolchain (`gnat_native=14.2.1`, `gprbuild=22.0.1`), running `gprbuild` via `alr exec`.
+
 ## [0.1.1] - 2026-12-11
 
 ### Changed

@@ -1,6 +1,6 @@
 name = "ada_json"
 description = "GNATCOLL.JSON-compatible JSON library for Ada with full Int_64 support"
-version = "0.1.1"
+version = "0.2.0"
 
 authors = ["Florian Fischer"]
 maintainers = ["Florian Fischer <flottokarotto@gmail.com>"]
