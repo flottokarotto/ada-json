@@ -37,6 +37,7 @@ package body Ada_JSON.Serializer is
       Chunk_Start : Positive := Str'First;
       C           : Character;
    begin
+      Validate_UTF8 (Str);
       Append (Buf, '"');
       for I in Str'Range loop
          C := Str (I);

@@ -16,8 +16,10 @@ package Ada_JSON is
 --    the underlying node; use Clone for an independent deep copy.
 --  * Shared JSON_Value handles are not thread-safe across concurrent Ada
 --    tasks (reference counts are non-atomic).
---  * Reference cycles (e.g. inserting an object into itself) are not
---    detected and will leak memory.
+--  * Circular references (e.g. inserting an object into itself) are
+--    detected on container insertion and rejected with Circular_Reference.
+--  * String constructors, encoders, and parsers validate UTF-8 per RFC 3629
+--    and raise Invalid_JSON_Stream on invalid UTF-8 sequences.
 --  * Integer literals outside Int_64'Range parsed from JSON fall back to
 --    JSON_Float_Type (Long_Float).
 --  * Because Create/Set_Field overload Integer, Long_Long_Integer, and
@@ -55,7 +57,11 @@ package Ada_JSON is
    Empty_Array : constant JSON_Array;
 
    Invalid_JSON_Stream : exception;
-   --  Raised by exception-based Read overloads on malformed JSON input
+   --  Raised by exception-based Read overloads on malformed JSON input or on
+   --  invalid UTF-8 sequences in string constructors/serializers.
+
+   Circular_Reference : exception;
+   --  Raised when inserting a JSON container would create a reference cycle.
 
    type Parsing_Error is record
       Line    : Natural := 0;
@@ -457,5 +463,8 @@ private
             Obj_Index : Field_Index_Maps.Map := Field_Index_Maps.Empty_Map;
       end case;
    end record;
+
+   function Is_Valid_UTF8 (Str : UTF8_String) return Boolean;
+   procedure Validate_UTF8 (Str : UTF8_String);
 
 end Ada_JSON;

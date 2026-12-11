@@ -870,6 +870,204 @@ procedure Test_Ada_JSON is
       Assert (Slice_Raised, "Un_Escape_String invalid slice bounds");
    end Test_Utility;
 
+   procedure Test_Hardening_Fixes is
+      use Ada_JSON.Utility;
+
+      Del_Str  : constant String := "a" & Character'Val (16#7F#) & "b";
+      Del_Esc  : constant String := "a" & Character'Val (16#7F#) & ASCII.LF & "b";
+      Del_JSON : constant String :=
+        "{""k" & Character'Val (16#7F#) & """:""" & Del_Str
+        & """,""e"":""a" & Character'Val (16#7F#) & "\nb""}";
+      R_Del    : constant Read_Result := Read (Del_JSON);
+      R_Del_RT : Read_Result;
+
+      Bad_UTF8 : constant String := "bad" & Character'Val (16#80#);
+      Raised   : Boolean;
+      Dummy_V  : JSON_Value;
+      Dummy_U  : Unbounded_String;
+      Obj_UTF8 : constant JSON_Value := Create_Object;
+
+      A        : constant JSON_Value := Create_Object;
+      B        : constant JSON_Value := Create_Object;
+      Arr_Val  : constant JSON_Value := Create (Empty_Array);
+      Raw_Arr  : JSON_Array := Empty_Array;
+      Root     : constant JSON_Value := Create_Object;
+      Shared   : constant JSON_Value := Create_Object;
+      Mut_Obj  : constant JSON_Value := Create_Object;
+      Visited_Count : Natural := 0;
+
+      procedure Mutating_CB (Name : UTF8_String; Value : JSON_Value) is
+         pragma Unreferenced (Value);
+      begin
+         Visited_Count := Visited_Count + 1;
+         if Name = "a" then
+            Mut_Obj.Unset_Field ("b");
+         elsif Name = "c" then
+            Mut_Obj.Clear;
+         end if;
+      end Mutating_CB;
+
+      procedure Gen_Mutating_CB
+        (Count : in out Natural;
+         Name  : UTF8_String;
+         Value : JSON_Value)
+      is
+         pragma Unreferenced (Value);
+      begin
+         Count := Count + 1;
+         Mut_Obj.Unset_Field (Name);
+         Mut_Obj.Set_Field ("added_" & Name, Int_64'(1));
+      end Gen_Mutating_CB;
+
+      procedure Gen_Mutate is new Gen_Map_JSON_Object
+        (Mapped => Natural,
+         CB     => Gen_Mutating_CB);
+
+      Gen_Count : Natural := 0;
+   begin
+      --  1. ASCII DEL (0x7F) parsing and round-trip
+      Assert (R_Del.Success, "Parse JSON with raw ASCII DEL (0x7F)");
+      Assert
+        (UTF8_String'(R_Del.Value.Get ("k" & Character'Val (16#7F#))) = Del_Str,
+         "DEL in object key and fast-slice value");
+      Assert (UTF8_String'(R_Del.Value.Get ("e")) = Del_Esc,
+              "DEL in buffered escaped value");
+      R_Del_RT := Read (UTF8_String'(Write (R_Del.Value)));
+      Assert (R_Del_RT.Success and then R_Del_RT.Value = R_Del.Value,
+              "DEL round-trip equality");
+
+      --  2. UTF-8 validation on Create, Set_Field, and Utility.Escape_String
+      Raised := False;
+      begin
+         Dummy_V := Create (UTF8_String'(Bad_UTF8));
+      exception
+         when Invalid_JSON_Stream =>
+            Raised := True;
+      end;
+      Assert (Raised and then Dummy_V = JSON_Null,
+              "Create (String) rejects invalid UTF-8");
+
+      Raised := False;
+      begin
+         Dummy_V := Create (To_Unbounded_String (Bad_UTF8));
+      exception
+         when Invalid_JSON_Stream =>
+            Raised := True;
+      end;
+      Assert (Raised, "Create (Unbounded_String) rejects invalid UTF-8");
+
+      Raised := False;
+      begin
+         Obj_UTF8.Set_Field (Bad_UTF8, Int_64'(1));
+      exception
+         when Invalid_JSON_Stream =>
+            Raised := True;
+      end;
+      Assert (Raised and then not Obj_UTF8.Has_Field (Bad_UTF8),
+              "Set_Field rejects invalid UTF-8 key");
+
+      Raised := False;
+      begin
+         Obj_UTF8.Set_Field ("k", UTF8_String'(Bad_UTF8));
+      exception
+         when Invalid_JSON_Stream =>
+            Raised := True;
+      end;
+      Assert (Raised and then not Obj_UTF8.Has_Field ("k"),
+              "Set_Field rejects invalid UTF-8 value");
+
+      Raised := False;
+      begin
+         Dummy_U := Escape_String (Bad_UTF8);
+      exception
+         when Invalid_JSON_Stream =>
+            Raised := True;
+      end;
+      Assert (Raised and then Length (Dummy_U) = 0,
+              "Escape_String rejects invalid UTF-8");
+
+      --  3. Cycle prevention
+      Raised := False;
+      begin
+         A.Set_Field ("self", A);
+      exception
+         when Circular_Reference =>
+            Raised := True;
+      end;
+      Assert (Raised and then A.Is_Empty,
+              "Direct object self-cycle rejected cleanly");
+
+      A.Set_Field ("b", B);
+      Raised := False;
+      begin
+         B.Set_Field ("a", A);
+      exception
+         when Circular_Reference =>
+            Raised := True;
+      end;
+      Assert (Raised and then B.Is_Empty,
+              "Indirect object cycle rejected cleanly");
+
+      Raised := False;
+      begin
+         Arr_Val.Append (Arr_Val);
+      exception
+         when Circular_Reference =>
+            Raised := True;
+      end;
+      Assert (Raised and then Arr_Val.Is_Empty,
+              "Direct array self-cycle rejected cleanly");
+
+      Arr_Val.Append (A);
+      Raised := False;
+      begin
+         A.Set_Field ("arr", Arr_Val);
+      exception
+         when Circular_Reference =>
+            Raised := True;
+      end;
+      Assert (Raised and then not A.Has_Field ("arr"),
+              "Mixed object/array cycle rejected cleanly");
+
+      Append (Raw_Arr, B);
+      Raised := False;
+      begin
+         B.Set_Field ("raw", Raw_Arr);
+      exception
+         when Circular_Reference =>
+            Raised := True;
+      end;
+      Assert (Raised and then not B.Has_Field ("raw"),
+              "JSON_Array containing target object rejected cleanly");
+
+      --  Valid non-cyclic diamond DAG sharing
+      Shared.Set_Field ("n", Int_64'(7));
+      Root.Set_Field ("left", Shared);
+      Root.Set_Field ("right", Shared);
+      Assert (Int_64'(Root.Get ("left").Get ("n")) = 7
+              and then Int_64'(Root.Get ("right").Get ("n")) = 7,
+              "Non-cyclic shared DAG allowed");
+      Assert (Root.Clone = Root, "Diamond DAG Clone equals original");
+
+      --  4. Snapshot iteration during mutation
+      Mut_Obj.Set_Field ("a", Int_64'(1));
+      Mut_Obj.Set_Field ("b", Int_64'(2));
+      Mut_Obj.Set_Field ("c", Int_64'(3));
+      Mut_Obj.Map_JSON_Object (Mutating_CB'Access);
+      Assert (Visited_Count = 3 and then Mut_Obj.Is_Empty,
+              "Map_JSON_Object safely iterates snapshot across Unset/Clear");
+
+      Mut_Obj.Set_Field ("x", Int_64'(10));
+      Mut_Obj.Set_Field ("y", Int_64'(20));
+      Gen_Mutate (Mut_Obj, Gen_Count);
+      Assert (Gen_Count = 2
+              and then not Mut_Obj.Has_Field ("x")
+              and then not Mut_Obj.Has_Field ("y")
+              and then Mut_Obj.Has_Field ("added_x")
+              and then Mut_Obj.Has_Field ("added_y"),
+              "Gen_Map_JSON_Object safely iterates snapshot across Unset/Set");
+   end Test_Hardening_Fixes;
+
 begin
    Test_Primitives;
    Test_Int_64_Edge_Cases;
@@ -885,6 +1083,7 @@ begin
    Test_Large_Object;
    Test_Lazy_Index_And_Escaped_Keys;
    Test_Utility;
+   Test_Hardening_Fixes;
 
    Ada.Text_IO.Put_Line
      ("All" & Natural'Image (Passed) & " /" & Natural'Image (Total_Tests)

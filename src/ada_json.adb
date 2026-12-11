@@ -1,27 +1,40 @@
 --  SPDX-License-Identifier: 0BSD
 
+with Ada.Containers.Hashed_Sets;
 with Ada.Exceptions;
 with Ada.Streams.Stream_IO;
 with Ada.Strings;
 with Ada.Strings.Fixed;
 with Ada.Unchecked_Deallocation;
+with Ada_JSON.Internal;
 with Ada_JSON.Parser;
 with Ada_JSON.Serializer;
+with System.Storage_Elements;
 
 package body Ada_JSON is
 
    use Ada.Strings.Unbounded;
    use type Int_64;
 
-   Index_Threshold : constant := 16;
-
    procedure Free is new Ada.Unchecked_Deallocation
      (Object => JSON_Value_Record,
       Name   => JSON_Value_Access);
 
-   function Find_Field_Index
-     (Data : JSON_Value_Access;
-      Key  : UTF8_String) return Natural;
+   function Hash_Node_Access
+     (Ptr : JSON_Value_Access) return Ada.Containers.Hash_Type;
+
+   package Node_Vectors is new Ada.Containers.Vectors
+     (Index_Type   => Positive,
+      Element_Type => JSON_Value_Access);
+
+   package Node_Sets is new Ada.Containers.Hashed_Sets
+     (Element_Type        => JSON_Value_Access,
+      Hash                => Hash_Node_Access,
+      Equivalent_Elements => "=");
+
+   function Contains_Reference
+     (Root   : JSON_Value;
+      Target : JSON_Value_Access) return Boolean;
 
    ------------
    -- Adjust --
@@ -52,32 +65,167 @@ package body Ada_JSON is
    end Finalize;
 
    ----------------------
-   -- Find_Field_Index --
+   -- Hash_Node_Access --
    ----------------------
 
-   function Find_Field_Index
-     (Data : JSON_Value_Access;
-      Key  : UTF8_String) return Natural
-   is
+   function Hash_Node_Access
+     (Ptr : JSON_Value_Access) return Ada.Containers.Hash_Type is
    begin
-      if not Data.Obj_Index.Is_Empty then
-         declare
-            Cur : constant Field_Index_Maps.Cursor := Data.Obj_Index.Find (Key);
-         begin
-            if Field_Index_Maps.Has_Element (Cur) then
-               return Field_Index_Maps.Element (Cur);
-            end if;
-            return 0;
-         end;
-      else
-         for I in 1 .. Natural (Data.Obj_Value.Length) loop
-            if Data.Obj_Value.Constant_Reference (I).Key = Key then
-               return I;
-            end if;
+      return
+        Ada.Containers.Hash_Type'Mod
+          (System.Storage_Elements.To_Integer (Ptr.all'Address));
+   end Hash_Node_Access;
+
+   -------------------
+   -- Is_Valid_UTF8 --
+   -------------------
+
+   function Is_Valid_UTF8 (Str : UTF8_String) return Boolean is
+      I    : Integer := Str'First;
+      Last : constant Integer := Str'Last;
+      B1   : Natural;
+      B2   : Natural;
+      B3   : Natural;
+      B4   : Natural;
+
+      function Is_Cont (X : Natural) return Boolean is
+        (X in 16#80# .. 16#BF#);
+   begin
+      while I <= Last loop
+         while I <= Last and then Character'Pos (Str (I)) < 16#80# loop
+            I := I + 1;
          end loop;
-         return 0;
+         exit when I > Last;
+
+         B1 := Character'Pos (Str (I));
+         if B1 in 16#C2# .. 16#DF# then
+            if I + 1 > Last then
+               return False;
+            end if;
+            B2 := Character'Pos (Str (I + 1));
+            if not Is_Cont (B2) then
+               return False;
+            end if;
+            I := I + 2;
+         elsif B1 in 16#E0# .. 16#EF# then
+            if I + 2 > Last then
+               return False;
+            end if;
+            B2 := Character'Pos (Str (I + 1));
+            B3 := Character'Pos (Str (I + 2));
+            if not Is_Cont (B3) then
+               return False;
+            end if;
+            if (B1 = 16#E0# and then B2 not in 16#A0# .. 16#BF#)
+              or else (B1 = 16#ED# and then B2 not in 16#80# .. 16#9F#)
+              or else (B1 /= 16#E0#
+                       and then B1 /= 16#ED#
+                       and then not Is_Cont (B2))
+            then
+               return False;
+            end if;
+            I := I + 3;
+         elsif B1 in 16#F0# .. 16#F4# then
+            if I + 3 > Last then
+               return False;
+            end if;
+            B2 := Character'Pos (Str (I + 1));
+            B3 := Character'Pos (Str (I + 2));
+            B4 := Character'Pos (Str (I + 3));
+            if not Is_Cont (B3) or else not Is_Cont (B4) then
+               return False;
+            end if;
+            if (B1 = 16#F0# and then B2 not in 16#90# .. 16#BF#)
+              or else (B1 = 16#F4# and then B2 not in 16#80# .. 16#8F#)
+              or else (B1 in 16#F1# .. 16#F3# and then not Is_Cont (B2))
+            then
+               return False;
+            end if;
+            I := I + 4;
+         else
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Is_Valid_UTF8;
+
+   -------------------
+   -- Validate_UTF8 --
+   -------------------
+
+   procedure Validate_UTF8 (Str : UTF8_String) is
+   begin
+      if not Is_Valid_UTF8 (Str) then
+         raise Invalid_JSON_Stream with "Invalid UTF-8 sequence in string";
       end if;
-   end Find_Field_Index;
+   end Validate_UTF8;
+
+   ------------------------
+   -- Contains_Reference --
+   ------------------------
+
+   function Contains_Reference
+     (Root   : JSON_Value;
+      Target : JSON_Value_Access) return Boolean
+   is
+      Worklist : Node_Vectors.Vector;
+      Visited  : Node_Sets.Set;
+      Curr     : JSON_Value_Access;
+      Cur      : Node_Sets.Cursor;
+      Inserted : Boolean;
+
+      procedure Enqueue (Node : JSON_Value_Access) is
+      begin
+         if Node /= null and then Node.Kind in JSON_Container_Value_Type then
+            Visited.Insert (Node, Cur, Inserted);
+            if Inserted then
+               Worklist.Append (Node);
+            end if;
+         end if;
+      end Enqueue;
+   begin
+      if Target = null
+        or else Root.Data = null
+        or else Root.Data.Kind not in JSON_Container_Value_Type
+      then
+         return False;
+      end if;
+
+      if Root.Data = Target then
+         return True;
+      end if;
+
+      if (Root.Data.Kind = JSON_Array_Type
+          and then Root.Data.Arr_Value.Vals.Is_Empty)
+        or else (Root.Data.Kind = JSON_Object_Type
+                 and then Root.Data.Obj_Value.Is_Empty)
+      then
+         return False;
+      end if;
+
+      Enqueue (Root.Data);
+      while not Worklist.Is_Empty loop
+         Curr := Worklist.Last_Element;
+         Worklist.Delete_Last;
+         if Curr.Kind = JSON_Array_Type then
+            for Elem of Curr.Arr_Value.Vals loop
+               if Elem.Data = Target then
+                  return True;
+               end if;
+               Enqueue (Elem.Data);
+            end loop;
+         elsif Curr.Kind = JSON_Object_Type then
+            for F of Curr.Obj_Value loop
+               if F.Val.Data = Target then
+                  return True;
+               end if;
+               Enqueue (F.Val.Data);
+            end loop;
+         end if;
+      end loop;
+
+      return False;
+   end Contains_Reference;
 
    --------------------------
    -- Format_Parsing_Error --
@@ -128,7 +276,8 @@ package body Ada_JSON is
             for F of Left.Data.Obj_Value loop
                declare
                   Idx : constant Natural :=
-                    Find_Field_Index (Right.Data, To_String (F.Key));
+                    Ada_JSON.Internal.Find_Field_Index
+                      (Right.Data, To_String (F.Key));
                begin
                   if Idx = 0 then
                      return False;
@@ -296,17 +445,14 @@ package body Ada_JSON is
 
    function Create (Val : UTF8_String) return JSON_Value is
    begin
-      return Create (To_Unbounded_String (Val));
+      Validate_UTF8 (Val);
+      return Ada_JSON.Internal.Create_Trusted_String (Val);
    end Create;
 
    function Create (Val : UTF8_Unbounded_String) return JSON_Value is
    begin
-      return
-        (Ada.Finalization.Controlled with
-         Data => new JSON_Value_Record'
-           (Kind      => JSON_String_Type,
-            Ref_Count => 1,
-            Str_Value => Val));
+      Validate_UTF8 (To_String (Val));
+      return Ada_JSON.Internal.Create_Trusted_String (Val);
    end Create;
 
    function Create (Val : JSON_Array) return JSON_Value is
@@ -413,7 +559,7 @@ package body Ada_JSON is
       if Val.Kind /= JSON_Object_Type then
          return False;
       end if;
-      return Find_Field_Index (Val.Data, Field) /= 0;
+      return Ada_JSON.Internal.Find_Field_Index (Val.Data, Field) /= 0;
    end Has_Field;
 
    ---------
@@ -423,7 +569,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return JSON_Value
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null;
@@ -434,7 +581,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Boolean
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -445,7 +593,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Integer
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -456,7 +605,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Long_Long_Integer
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -467,7 +617,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Int_64
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get_Int_64;
@@ -478,7 +629,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Float
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -489,7 +641,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Long_Float
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get_Long_Float;
@@ -500,7 +653,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return UTF8_String
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -511,7 +665,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return UTF8_Unbounded_String
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -522,7 +677,8 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return JSON_Array
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null.Get;
@@ -537,34 +693,13 @@ package body Ada_JSON is
    procedure Set_Field
      (Val        : JSON_Value;
       Field_Name : UTF8_String;
-      Field      : JSON_Value)
-   is
-      Idx        : constant Natural :=
-        Find_Field_Index (Val.Data, Field_Name);
-      Entry_Item : constant Object_Field :=
-        (Key => To_Unbounded_String (Field_Name),
-         Val => Field);
+      Field      : JSON_Value) is
    begin
-      if Idx = 0 then
-         Val.Data.Obj_Value.Append (Entry_Item);
-         declare
-            New_Idx : constant Positive :=
-              Natural (Val.Data.Obj_Value.Length);
-         begin
-            if not Val.Data.Obj_Index.Is_Empty then
-               Val.Data.Obj_Index.Insert (Field_Name, New_Idx);
-            elsif New_Idx > Index_Threshold then
-               Val.Data.Obj_Index.Reserve_Capacity (64);
-               for I in 1 .. New_Idx loop
-                  Val.Data.Obj_Index.Insert
-                    (To_String (Val.Data.Obj_Value.Constant_Reference (I).Key),
-                     I);
-               end loop;
-            end if;
-         end;
-      else
-         Val.Data.Obj_Value.Replace_Element (Idx, Entry_Item);
+      Validate_UTF8 (Field_Name);
+      if Contains_Reference (Field, Val.Data) then
+         raise Circular_Reference with "Circular JSON reference detected";
       end if;
+      Ada_JSON.Internal.Set_Field_Trusted (Val, Field_Name, Field);
    end Set_Field;
 
    procedure Set_Field
@@ -689,7 +824,8 @@ package body Ada_JSON is
      (Val        : JSON_Value;
       Field_Name : UTF8_String)
    is
-      Idx : constant Natural := Find_Field_Index (Val.Data, Field_Name);
+      Idx : constant Natural :=
+        Ada_JSON.Internal.Find_Field_Index (Val.Data, Field_Name);
    begin
       if Idx /= 0 then
          Val.Data.Obj_Value.Delete (Idx);
@@ -723,6 +859,9 @@ package body Ada_JSON is
 
    procedure Append (Val : JSON_Value; Item : JSON_Value) is
    begin
+      if Contains_Reference (Item, Val.Data) then
+         raise Circular_Reference with "Circular JSON reference detected";
+      end if;
       Val.Data.Arr_Value.Vals.Append (Item);
    end Append;
 
@@ -873,14 +1012,12 @@ package body Ada_JSON is
 
    procedure Map_JSON_Object
      (Val : JSON_Value;
-      CB  : access procedure (Name : UTF8_String; Value : JSON_Value)) is
+      CB  : access procedure (Name : UTF8_String; Value : JSON_Value))
+   is
+      Snapshot : constant Field_Vectors.Vector := Val.Data.Obj_Value;
    begin
-      for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
-         declare
-            F : constant Object_Field := Val.Data.Obj_Value.Element (I);
-         begin
-            CB (To_String (F.Key), F.Val);
-         end;
+      for F of Snapshot loop
+         CB (To_String (F.Key), F.Val);
       end loop;
    end Map_JSON_Object;
 
@@ -890,14 +1027,12 @@ package body Ada_JSON is
 
    procedure Gen_Map_JSON_Object
      (Val         : JSON_Value;
-      User_Object : in out Mapped) is
+      User_Object : in out Mapped)
+   is
+      Snapshot : constant Field_Vectors.Vector := Val.Data.Obj_Value;
    begin
-      for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
-         declare
-            F : constant Object_Field := Val.Data.Obj_Value.Element (I);
-         begin
-            CB (User_Object, To_String (F.Key), F.Val);
-         end;
+      for F of Snapshot loop
+         CB (User_Object, To_String (F.Key), F.Val);
       end loop;
    end Gen_Map_JSON_Object;
 

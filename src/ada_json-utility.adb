@@ -99,6 +99,9 @@ package body Ada_JSON.Utility is
       function Is_Cont (X : Natural) return Boolean is
         (X in 16#80# .. 16#BF#);
    begin
+      if not Escape_Non_ASCII then
+         Validate_UTF8 (Text);
+      end if;
       Append (Buf, '"');
       while I <= Text'Last loop
          C := Text (I);

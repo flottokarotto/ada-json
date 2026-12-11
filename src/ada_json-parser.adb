@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: 0BSD
 
 with Ada.Characters.Handling;
+with Ada_JSON.Internal;
 with Interfaces;
 
 package body Ada_JSON.Parser is
@@ -274,7 +275,7 @@ package body Ada_JSON.Parser is
          begin
             while I <= Last loop
                C := Input (I);
-               exit when C < ' ' or else C > '~'
+               exit when C < ' ' or else Character'Pos (C) >= 16#80#
                  or else C = '"' or else C = '\';
                I := I + 1;
                Col := Col + 1;
@@ -375,7 +376,7 @@ package body Ada_JSON.Parser is
                   return;
                end if;
             end;
-         else
+         elsif C = '\' then
             if not Used_Buffer then
                Used_Buffer := True;
             end if;
@@ -453,6 +454,8 @@ package body Ada_JSON.Parser is
                   return;
             end case;
             Chunk_Start := S.Idx;
+         else
+            Advance (S, Input);
          end if;
       end loop;
 
@@ -746,12 +749,13 @@ package body Ada_JSON.Parser is
 
          if not Used_Buffer then
             if Slice_First > Slice_Last then
-               Obj.Set_Field ("", Val);
+               Ada_JSON.Internal.Set_Field_Trusted (Obj, "", Val);
             else
-               Obj.Set_Field (Input (Slice_First .. Slice_Last), Val);
+               Ada_JSON.Internal.Set_Field_Trusted
+                 (Obj, Input (Slice_First .. Slice_Last), Val);
             end if;
          else
-            Obj.Set_Field (To_String (Key_Buf), Val);
+            Ada_JSON.Internal.Set_Field_Trusted (Obj, To_String (Key_Buf), Val);
          end if;
 
          Skip_Whitespace (S, Input);
@@ -814,12 +818,16 @@ package body Ada_JSON.Parser is
                end if;
                if not Used_Buffer then
                   if Slice_First > Slice_Last then
-                     return Create (UTF8_String'(""));
+                     return
+                       Ada_JSON.Internal.Create_Trusted_String
+                         (UTF8_String'(""));
                   else
-                     return Create (Input (Slice_First .. Slice_Last));
+                     return
+                       Ada_JSON.Internal.Create_Trusted_String
+                         (Input (Slice_First .. Slice_Last));
                   end if;
                else
-                  return Create (Str_Buf);
+                  return Ada_JSON.Internal.Create_Trusted_String (Str_Buf);
                end if;
             end;
          when 't' =>

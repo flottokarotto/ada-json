@@ -49,7 +49,8 @@ An `alire.toml` manifest is included (`alr show`, `alr build`), with GPR externa
 ## Semantics & Limitations
 
 - **Reference semantics & concurrency**: `JSON_Value` uses non-atomic reference counting; assigning a `JSON_Value` shares the underlying node (use `Clone` for a deep copy). Do not share mutable `JSON_Value` handles concurrently across Ada tasks without external synchronization.
-- **No cycle detection**: Creating reference cycles (e.g. `Obj.Set_Field ("self", Obj)`) is not detected and will leak memory.
+- **Cycle prevention**: Attempting to insert a container into itself or a descendant (via `Set_Field` or `Append`) raises `Circular_Reference` before mutating the container.
+- **UTF-8 validation**: String constructors (`Create`), field names (`Set_Field`), `Write`, `Ada_JSON.Utility.Escape_String` / `Escape_Non_ASCII_String`, and the parser enforce valid RFC 3629 UTF-8 and raise `Invalid_JSON_Stream` (or return a `Parsing_Error`) on invalid byte sequences.
 - **Nesting depth**: The parser enforces a maximum nesting depth of 512 levels.
 
 ## Usage Example
