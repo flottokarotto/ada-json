@@ -1,8 +1,12 @@
 with Ada.Directories;
 with Ada.Streams.Stream_IO;
+with Ada.Strings;
+with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
+with Ada.Unchecked_Conversion;
 with Ada_JSON;
+with Interfaces;
 
 procedure Test_Ada_JSON is
 
@@ -498,6 +502,197 @@ procedure Test_Ada_JSON is
               "Pretty round-trip equality");
    end Test_Serializer;
 
+   procedure Test_Float_Edge_Cases is
+      function To_Long_Float is new Ada.Unchecked_Conversion
+        (Interfaces.Unsigned_64, Long_Float);
+
+      procedure Expect_Invalid_Float (Bits : Interfaces.Unsigned_64; Desc : String) is
+         Raised : Boolean := False;
+      begin
+         begin
+            declare
+               F : constant Long_Float := To_Long_Float (Bits);
+               V : constant JSON_Value := Create (F);
+               S : constant String := Write (V);
+            begin
+               Assert (S'Length = 0 and then False,
+                       "Expected Constraint_Error for " & Desc);
+            end;
+         exception
+            when Constraint_Error =>
+               Raised := True;
+         end;
+         Assert (Raised, "Invalid Long_Float raises Constraint_Error: " & Desc);
+      end Expect_Invalid_Float;
+
+      Neg_Zero : constant Long_Float := -0.0;
+      Tiny     : constant Long_Float := 1.0E-250;
+      Huge     : constant Long_Float := 1.0E+250;
+      R_NZ     : Read_Result;
+      R_Tiny   : Read_Result;
+      R_Huge   : Read_Result;
+   begin
+      Expect_Invalid_Float (16#7FF8_0000_0000_0000#, "NaN");
+      Expect_Invalid_Float (16#7FF0_0000_0000_0000#, "+Inf");
+      Expect_Invalid_Float (16#FFF0_0000_0000_0000#, "-Inf");
+
+      R_NZ := Read (UTF8_String'(Write (Create (Neg_Zero))));
+      Assert (R_NZ.Success and then R_NZ.Value.Kind = JSON_Float_Type
+              and then R_NZ.Value.Get_Long_Float = 0.0,
+              "Round-trip -0.0");
+
+      R_Tiny := Read (UTF8_String'(Write (Create (Tiny))));
+      Assert (R_Tiny.Success and then R_Tiny.Value.Kind = JSON_Float_Type
+              and then abs (R_Tiny.Value.Get_Long_Float - Tiny) <= 1.0E-264,
+              "Round-trip 1.0E-250");
+
+      R_Huge := Read (UTF8_String'(Write (Create (Huge))));
+      Assert (R_Huge.Success and then R_Huge.Value.Kind = JSON_Float_Type
+              and then abs (R_Huge.Value.Get_Long_Float - Huge) <= 1.0E+236,
+              "Round-trip 1.0E+250");
+   end Test_Float_Edge_Cases;
+
+   procedure Test_UTF8_Validation is
+      Ae  : constant String := Character'Val (16#C3#) & Character'Val (16#A4#);
+      Eur : constant String :=
+        Character'Val (16#E2#) & Character'Val (16#82#) & Character'Val (16#AC#);
+      Emo : constant String :=
+        Character'Val (16#F0#) & Character'Val (16#9F#)
+        & Character'Val (16#98#) & Character'Val (16#80#);
+      Jp  : constant String :=
+        Character'Val (16#E6#) & Character'Val (16#97#) & Character'Val (16#A5#)
+        & Character'Val (16#E6#) & Character'Val (16#9C#) & Character'Val (16#AC#)
+        & Character'Val (16#E8#) & Character'Val (16#AA#) & Character'Val (16#9E#);
+      All_UTF8 : constant String := Ae & "-" & Eur & "-" & Emo & "-" & Jp;
+      R        : constant Read_Result := Read ("""" & All_UTF8 & """");
+   begin
+      Assert (R.Success and then UTF8_String'(R.Value.Get) = All_UTF8,
+              "Valid multi-byte UTF-8 round-trip");
+
+      Expect_Parse_Error ("""" & Character'Val (16#80#) & """",
+                          "UTF-8 lone continuation byte");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#C0#) & Character'Val (16#AF#) & """",
+         "UTF-8 overlong 2-byte");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#E0#) & Character'Val (16#80#)
+         & Character'Val (16#AF#) & """",
+         "UTF-8 overlong 3-byte");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#ED#) & Character'Val (16#A0#)
+         & Character'Val (16#80#) & """",
+         "UTF-8 raw surrogate U+D800");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#F4#) & Character'Val (16#90#)
+         & Character'Val (16#80#) & Character'Val (16#80#) & """",
+         "UTF-8 code point > U+10FFFF");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#C3#) & """",
+         "UTF-8 truncated 2-byte");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#E2#) & Character'Val (16#82#) & """",
+         "UTF-8 truncated 3-byte");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#F0#) & Character'Val (16#9F#)
+         & Character'Val (16#98#) & """",
+         "UTF-8 truncated 4-byte");
+      Expect_Parse_Error
+        ("""" & Character'Val (16#FF#) & """",
+         "UTF-8 invalid byte 0xFF");
+   end Test_UTF8_Validation;
+
+   procedure Test_RFC8259_Suite is
+      R_Nul   : constant Read_Result := Read ("""\u0000""");
+      R_NegZ  : constant Read_Result := Read ("[-0]");
+      R_ExpZ  : constant Read_Result := Read ("[0e0, 1e-00]");
+      R_Empty : constant Read_Result := Read ("["""", {}, {"""":0}]");
+      R_Dup   : constant Read_Result := Read ("{""a"":1,""a"":2}");
+      R_WS    : constant Read_Result :=
+        Read (ASCII.CR & ASCII.LF & ASCII.HT & " { ""x"" : 1 } " & ASCII.CR);
+      Nul_Str : constant String := "" & Character'Val (0);
+   begin
+      Assert (R_Nul.Success and then UTF8_String'(R_Nul.Value.Get) = Nul_Str
+              and then UTF8_String'(Write (R_Nul.Value)) = """\u0000""",
+              "RFC 8259 embedded NUL round-trip");
+      Assert (R_NegZ.Success
+              and then Get (JSON_Array'(R_NegZ.Value.Get), 1).Kind = JSON_Int_Type
+              and then Get (JSON_Array'(R_NegZ.Value.Get), 1).Get_Int_64 = 0,
+              "RFC 8259 [-0]");
+      Assert (R_ExpZ.Success
+              and then Get (JSON_Array'(R_ExpZ.Value.Get), 1).Kind = JSON_Float_Type
+              and then Get (JSON_Array'(R_ExpZ.Value.Get), 2).Get_Long_Float = 1.0,
+              "RFC 8259 [0e0, 1e-00]");
+      Assert (R_Empty.Success and then R_Empty.Value.Length = 3
+              and then Get (JSON_Array'(R_Empty.Value.Get), 3).Get ("") = Create (Int_64'(0)),
+              "RFC 8259 empty string/object/key");
+      Assert (R_Dup.Success and then R_Dup.Value.Length = 1
+              and then Int_64'(R_Dup.Value.Get ("a")) = 2,
+              "RFC 8259 duplicate key keeps latest");
+      Assert (R_WS.Success and then Int_64'(R_WS.Value.Get ("x")) = 1,
+              "RFC 8259 CRLF and tab whitespace");
+
+      Expect_Parse_Error ("NaN", "JSON5 NaN");
+      Expect_Parse_Error ("Infinity", "JSON5 Infinity");
+      Expect_Parse_Error ("-Infinity", "JSON5 -Infinity");
+      Expect_Parse_Error ("'single'", "single-quoted string");
+      Expect_Parse_Error ("/*comment*/1", "C comment");
+      Expect_Parse_Error ("//comment" & ASCII.LF & "1", "line comment");
+      Expect_Parse_Error ("{a:1}", "unquoted object key");
+      Expect_Parse_Error ("0x1", "hex literal");
+      Expect_Parse_Error ("-", "bare minus");
+      Expect_Parse_Error ("-a", "minus before letter");
+      Expect_Parse_Error ("1.e1", "missing fraction digit before exponent");
+      Expect_Parse_Error ("0e", "incomplete exponent after 0");
+      Expect_Parse_Error ("[1,,2]", "double comma in array");
+      Expect_Parse_Error ("{""a""::1}", "double colon in object");
+      Expect_Parse_Error ("""\u123""", "short \\uXXXX");
+      Expect_Parse_Error ("""\u123G""", "non-hex \\uXXXX");
+      Expect_Parse_Error ("""\uD800\uD800""", "two high surrogates");
+   end Test_RFC8259_Suite;
+
+   procedure Test_Large_Object is
+      Obj : constant JSON_Value := Create_Object;
+      R   : Read_Result;
+
+      function Key_Name (I : Positive) return String is
+      begin
+         return "k_" & Ada.Strings.Fixed.Trim (Positive'Image (I), Ada.Strings.Left);
+      end Key_Name;
+   begin
+      for I in 1 .. 2000 loop
+         Obj.Set_Field (Key_Name (I), Int_64 (I));
+      end loop;
+      Assert (Obj.Length = 2000, "Large object length 2000");
+      Assert (Int_64'(Obj.Get ("k_1")) = 1, "Large object lookup k_1");
+      Assert (Int_64'(Obj.Get ("k_1000")) = 1000, "Large object lookup k_1000");
+      Assert (Int_64'(Obj.Get ("k_2000")) = 2000, "Large object lookup k_2000");
+
+      Obj.Set_Field ("k_1000", Int_64'(-42));
+      Assert (Int_64'(Obj.Get ("k_1000")) = -42, "Large object overwrite k_1000");
+      Assert (Obj.Length = 2000, "Large object length unchanged on overwrite");
+
+      Obj.Unset_Field ("k_1");
+      Obj.Unset_Field ("k_1000");
+      Obj.Unset_Field ("k_2000");
+      Assert (Obj.Length = 1997, "Large object length after 3 unsets");
+      Assert (not Obj.Has_Field ("k_1")
+              and then not Obj.Has_Field ("k_1000")
+              and then not Obj.Has_Field ("k_2000"),
+              "Unset keys absent in large object");
+      Assert (Int_64'(Obj.Get ("k_2")) = 2
+              and then Int_64'(Obj.Get ("k_1999")) = 1999,
+              "Shifted keys intact after Unset_Field");
+
+      Obj.Sort_Fields;
+      Assert (Int_64'(Obj.Get ("k_2")) = 2
+              and then Int_64'(Obj.Get ("k_1999")) = 1999,
+              "Lookup works after Sort_Fields");
+
+      R := Read (UTF8_String'(Write (Obj)));
+      Assert (R.Success and then R.Value = Obj,
+              "Large object serialize and round-trip equality");
+   end Test_Large_Object;
+
 begin
    Test_Primitives;
    Test_Int_64_Edge_Cases;
@@ -507,6 +702,10 @@ begin
    Test_Parser_Valid;
    Test_Parser_Errors;
    Test_Serializer;
+   Test_Float_Edge_Cases;
+   Test_UTF8_Validation;
+   Test_RFC8259_Suite;
+   Test_Large_Object;
 
    Ada.Text_IO.Put_Line
      ("All" & Natural'Image (Passed) & " /" & Natural'Image (Total_Tests)
