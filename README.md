@@ -52,3 +52,7 @@ begin
    end if;
 end Example;
 ```
+
+## License
+
+This project is licensed under the Zero-Clause BSD (`0BSD`) license. See [LICENSE](LICENSE) for details.
