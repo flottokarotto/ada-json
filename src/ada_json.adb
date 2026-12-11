@@ -16,8 +16,8 @@ package body Ada_JSON is
       Name   => JSON_Value_Access);
 
    function Find_Field_Index
-     (Fields : Field_Vectors.Vector;
-      Key    : UTF8_String) return Natural;
+     (Data : JSON_Value_Access;
+      Key  : UTF8_String) return Natural;
 
    ------------
    -- Adjust --
@@ -52,16 +52,15 @@ package body Ada_JSON is
    ----------------------
 
    function Find_Field_Index
-     (Fields : Field_Vectors.Vector;
-      Key    : UTF8_String) return Natural
+     (Data : JSON_Value_Access;
+      Key  : UTF8_String) return Natural
    is
-      Last : constant Natural := Natural (Fields.Length);
+      Cur : constant Field_Index_Maps.Cursor :=
+        Data.Obj_Index.Find (To_Unbounded_String (Key));
    begin
-      for I in 1 .. Last loop
-         if To_String (Fields.Element (I).Key) = Key then
-            return I;
-         end if;
-      end loop;
+      if Field_Index_Maps.Has_Element (Cur) then
+         return Field_Index_Maps.Element (Cur);
+      end if;
       return 0;
    end Find_Field_Index;
 
@@ -116,8 +115,7 @@ package body Ada_JSON is
                   F   : constant Object_Field :=
                     Left.Data.Obj_Value.Element (I);
                   Idx : constant Natural :=
-                    Find_Field_Index
-                      (Right.Data.Obj_Value, To_String (F.Key));
+                    Find_Field_Index (Right.Data, To_String (F.Key));
                begin
                   if Idx = 0 then
                      return False;
@@ -320,7 +318,8 @@ package body Ada_JSON is
          Data => new JSON_Value_Record'
            (Kind      => JSON_Object_Type,
             Ref_Count => 1,
-            Obj_Value => Field_Vectors.Empty_Vector));
+            Obj_Value => Field_Vectors.Empty_Vector,
+            Obj_Index => Field_Index_Maps.Empty_Map));
    end Create_Object;
 
    ---------
@@ -402,7 +401,7 @@ package body Ada_JSON is
       if Val.Kind /= JSON_Object_Type then
          return False;
       end if;
-      return Find_Field_Index (Val.Data.Obj_Value, Field) /= 0;
+      return Find_Field_Index (Val.Data, Field) /= 0;
    end Has_Field;
 
    ---------
@@ -412,8 +411,7 @@ package body Ada_JSON is
    function Get
      (Val : JSON_Value; Field : UTF8_String) return JSON_Value
    is
-      Idx : constant Natural :=
-        Find_Field_Index (Val.Data.Obj_Value, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
       if Idx = 0 then
          return JSON_Null;
@@ -502,14 +500,16 @@ package body Ada_JSON is
       Field_Name : UTF8_String;
       Field      : JSON_Value)
    is
-      Idx : constant Natural :=
-        Find_Field_Index (Val.Data.Obj_Value, Field_Name);
+      Idx        : constant Natural :=
+        Find_Field_Index (Val.Data, Field_Name);
       Entry_Item : constant Object_Field :=
         (Key => To_Unbounded_String (Field_Name),
          Val => Field);
    begin
       if Idx = 0 then
          Val.Data.Obj_Value.Append (Entry_Item);
+         Val.Data.Obj_Index.Insert
+           (Entry_Item.Key, Natural (Val.Data.Obj_Value.Length));
       else
          Val.Data.Obj_Value.Replace_Element (Idx, Entry_Item);
       end if;
@@ -637,11 +637,14 @@ package body Ada_JSON is
      (Val        : JSON_Value;
       Field_Name : UTF8_String)
    is
-      Idx : constant Natural :=
-        Find_Field_Index (Val.Data.Obj_Value, Field_Name);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field_Name);
    begin
       if Idx /= 0 then
+         Val.Data.Obj_Index.Delete (Val.Data.Obj_Value.Element (Idx).Key);
          Val.Data.Obj_Value.Delete (Idx);
+         for I in Idx .. Natural (Val.Data.Obj_Value.Length) loop
+            Val.Data.Obj_Index.Replace (Val.Data.Obj_Value.Element (I).Key, I);
+         end loop;
       end if;
    end Unset_Field;
 
@@ -655,6 +658,7 @@ package body Ada_JSON is
          Val.Data.Arr_Value.Vals.Clear;
       elsif Val.Data.Kind = JSON_Object_Type then
          Val.Data.Obj_Value.Clear;
+         Val.Data.Obj_Index.Clear;
       end if;
    end Clear;
 
@@ -867,6 +871,10 @@ package body Ada_JSON is
         ("<" => Compare_Fields);
    begin
       Field_Sorter.Sort (Val.Data.Obj_Value);
+      Val.Data.Obj_Index.Clear;
+      for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
+         Val.Data.Obj_Index.Insert (Val.Data.Obj_Value.Element (I).Key, I);
+      end loop;
    end Sort_Fields;
 
    ----------

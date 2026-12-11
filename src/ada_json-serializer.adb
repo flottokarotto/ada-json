@@ -69,54 +69,57 @@ package body Ada_JSON.Serializer is
    ------------------
 
    function Format_Float (Val : Long_Float) return String is
-      Img : constant String :=
-        Ada.Strings.Fixed.Trim (Long_Float'Image (Val), Ada.Strings.Left);
-      E_Pos    : Natural := 0;
-      Dot_Pos  : Natural := 0;
-      Mant_End : Natural;
-      Zero_Exp : Boolean := True;
    begin
       if not Val'Valid then
          raise Constraint_Error with "Cannot serialize invalid Long_Float";
       end if;
 
-      for I in Img'Range loop
-         if Img (I) = 'E' or else Img (I) = 'e' then
-            E_Pos := I;
-            exit;
-         elsif Img (I) = '.' then
-            Dot_Pos := I;
-         end if;
-      end loop;
-
-      if E_Pos = 0 then
-         Mant_End := Img'Last;
-      else
-         Mant_End := E_Pos - 1;
-      end if;
-
-      if Dot_Pos /= 0 then
-         while Mant_End > Dot_Pos + 1 and then Img (Mant_End) = '0' loop
-            Mant_End := Mant_End - 1;
+      declare
+         Img      : constant String :=
+           Ada.Strings.Fixed.Trim (Long_Float'Image (Val), Ada.Strings.Left);
+         E_Pos    : Natural := 0;
+         Dot_Pos  : Natural := 0;
+         Mant_End : Natural;
+         Zero_Exp : Boolean := True;
+      begin
+         for I in Img'Range loop
+            if Img (I) = 'E' or else Img (I) = 'e' then
+               E_Pos := I;
+               exit;
+            elsif Img (I) = '.' then
+               Dot_Pos := I;
+            end if;
          end loop;
-      end if;
 
-      if E_Pos = 0 then
-         return Img (Img'First .. Mant_End);
-      end if;
-
-      for I in E_Pos + 1 .. Img'Last loop
-         if Img (I) /= '+' and then Img (I) /= '-' and then Img (I) /= '0' then
-            Zero_Exp := False;
-            exit;
+         if E_Pos = 0 then
+            Mant_End := Img'Last;
+         else
+            Mant_End := E_Pos - 1;
          end if;
-      end loop;
 
-      if Zero_Exp then
-         return Img (Img'First .. Mant_End);
-      else
-         return Img (Img'First .. Mant_End) & Img (E_Pos .. Img'Last);
-      end if;
+         if Dot_Pos /= 0 then
+            while Mant_End > Dot_Pos + 1 and then Img (Mant_End) = '0' loop
+               Mant_End := Mant_End - 1;
+            end loop;
+         end if;
+
+         if E_Pos = 0 then
+            return Img (Img'First .. Mant_End);
+         end if;
+
+         for I in E_Pos + 1 .. Img'Last loop
+            if Img (I) /= '+' and then Img (I) /= '-' and then Img (I) /= '0' then
+               Zero_Exp := False;
+               exit;
+            end if;
+         end loop;
+
+         if Zero_Exp then
+            return Img (Img'First .. Mant_End);
+         else
+            return Img (Img'First .. Mant_End) & Img (E_Pos .. Img'Last);
+         end if;
+      end;
    end Format_Float;
 
    -------------------

@@ -244,6 +244,90 @@ package body Ada_JSON.Parser is
          elsif Character'Pos (C) < 16#20# then
             Set_Error (S, "Unescaped control character in string");
             return Null_Unbounded_String;
+         elsif Character'Pos (C) >= 16#80# then
+            declare
+               B1 : constant Natural := Character'Pos (C);
+               B2 : Natural;
+               B3 : Natural;
+               B4 : Natural;
+
+               function Is_Cont (X : Natural) return Boolean is
+                 (X in 16#80# .. 16#BF#);
+
+               function Next_Byte (Out_Byte : out Natural) return Boolean is
+               begin
+                  if At_End (S) then
+                     Out_Byte := 0;
+                     return False;
+                  end if;
+                  Out_Byte := Character'Pos (Current (S, Input));
+                  return True;
+               end Next_Byte;
+            begin
+               Advance (S, Input);
+               if B1 in 16#C2# .. 16#DF# then
+                  if not Next_Byte (B2) or else not Is_Cont (B2) then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  Advance (S, Input);
+                  Append (Result, Character'Val (B1));
+                  Append (Result, Character'Val (B2));
+               elsif B1 in 16#E0# .. 16#EF# then
+                  if not Next_Byte (B2) then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  Advance (S, Input);
+                  if not Next_Byte (B3) or else not Is_Cont (B3) then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  if (B1 = 16#E0# and then B2 not in 16#A0# .. 16#BF#)
+                    or else (B1 = 16#ED# and then B2 not in 16#80# .. 16#9F#)
+                    or else (B1 /= 16#E0#
+                             and then B1 /= 16#ED#
+                             and then not Is_Cont (B2))
+                  then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  Advance (S, Input);
+                  Append (Result, Character'Val (B1));
+                  Append (Result, Character'Val (B2));
+                  Append (Result, Character'Val (B3));
+               elsif B1 in 16#F0# .. 16#F4# then
+                  if not Next_Byte (B2) then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  Advance (S, Input);
+                  if not Next_Byte (B3) or else not Is_Cont (B3) then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  Advance (S, Input);
+                  if not Next_Byte (B4) or else not Is_Cont (B4) then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  if (B1 = 16#F0# and then B2 not in 16#90# .. 16#BF#)
+                    or else (B1 = 16#F4# and then B2 not in 16#80# .. 16#8F#)
+                    or else (B1 in 16#F1# .. 16#F3# and then not Is_Cont (B2))
+                  then
+                     Set_Error (S, "Invalid UTF-8 sequence in string");
+                     return Null_Unbounded_String;
+                  end if;
+                  Advance (S, Input);
+                  Append (Result, Character'Val (B1));
+                  Append (Result, Character'Val (B2));
+                  Append (Result, Character'Val (B3));
+                  Append (Result, Character'Val (B4));
+               else
+                  Set_Error (S, "Invalid UTF-8 sequence in string");
+                  return Null_Unbounded_String;
+               end if;
+            end;
          elsif C /= '\' then
             Append (Result, C);
             Advance (S, Input);

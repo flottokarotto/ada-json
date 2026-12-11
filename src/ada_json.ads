@@ -1,6 +1,8 @@
+with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Finalization;
 with Ada.Strings.Unbounded;
+with Ada.Strings.Unbounded.Hash;
 with Interfaces;
 
 package Ada_JSON is
@@ -402,6 +404,12 @@ private
      (Index_Type   => Positive,
       Element_Type => Object_Field);
 
+   package Field_Index_Maps is new Ada.Containers.Hashed_Maps
+     (Key_Type        => UTF8_Unbounded_String,
+      Element_Type    => Positive,
+      Hash            => Ada.Strings.Unbounded.Hash,
+      Equivalent_Keys => Ada.Strings.Unbounded."=");
+
    type JSON_Value_Record (Kind : JSON_Value_Type) is record
       Ref_Count : Natural := 1;
       case Kind is
@@ -420,6 +428,7 @@ private
             Arr_Value : JSON_Array := Empty_Array;
          when JSON_Object_Type =>
             Obj_Value : Field_Vectors.Vector := Field_Vectors.Empty_Vector;
+            Obj_Index : Field_Index_Maps.Map := Field_Index_Maps.Empty_Map;
       end case;
    end record;
 
