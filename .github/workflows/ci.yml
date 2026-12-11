@@ -7,18 +7,19 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
 
       - name: Set up Alire and GNAT toolchain
-        uses: alire-project/setup-alire@v4
+        uses: alire-project/setup-alire@fc4c8ce471aa30b3af0d39ce15add1ee9eaf28f2 # v6.0.0
         with:
-          toolchain: gnat_native gprbuild
+          version: '2.1.1'
+          toolchain: 'gnat_native=14.2.1 gprbuild=22.0.1'
 
       - name: Build and test (validation mode)
         run: |
