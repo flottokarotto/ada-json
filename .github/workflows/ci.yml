@@ -18,20 +18,20 @@ jobs:
       - name: Set up Alire and GNAT toolchain
         uses: alire-project/setup-alire@v4
         with:
-          toolchain: gnat_native
+          toolchain: gnat_native gprbuild
 
       - name: Build and test (validation mode)
         run: |
-          gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=validation
+          alr exec -- gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=validation
           ./bin/test_ada_json
 
       - name: Build and test with Valgrind (debug mode)
         run: |
-          gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=debug
+          alr exec -- gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=debug
           valgrind --leak-check=full --error-exitcode=1 ./bin/test_ada_json
 
       - name: Build and test (release static & relocatable)
         run: |
-          gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=release
+          alr exec -- gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=release
           ./bin/test_ada_json
-          gprbuild -p -P ada_json.gpr -XADA_JSON_BUILD_MODE=release -XADA_JSON_LIBRARY_TYPE=relocatable
+          alr exec -- gprbuild -p -P ada_json.gpr -XADA_JSON_BUILD_MODE=release -XADA_JSON_LIBRARY_TYPE=relocatable
