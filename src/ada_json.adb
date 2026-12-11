@@ -1,6 +1,9 @@
+with Ada.Exceptions;
+with Ada.Streams.Stream_IO;
 with Ada.Strings;
 with Ada.Strings.Fixed;
 with Ada.Unchecked_Deallocation;
+with Ada_JSON.Parser;
 with Ada_JSON.Serializer;
 
 package body Ada_JSON is
@@ -874,36 +877,67 @@ package body Ada_JSON is
      (Strm     : UTF8_String;
       Filename : String := "<data>") return JSON_Value
    is
-      pragma Unreferenced (Strm, Filename);
+      Res : constant Read_Result := Ada_JSON.Parser.Parse (Strm);
    begin
-      return raise Program_Error with "Read not yet implemented";
+      if not Res.Success then
+         raise Invalid_JSON_Stream
+           with Filename & ":" & Format_Parsing_Error (Res.Error);
+      end if;
+      return Res.Value;
    end Read;
 
    function Read
      (Strm     : UTF8_Unbounded_String;
-      Filename : String := "<data>") return JSON_Value
-   is
-      pragma Unreferenced (Strm, Filename);
+      Filename : String := "<data>") return JSON_Value is
    begin
-      return raise Program_Error with "Read not yet implemented";
+      return Read (To_String (Strm), Filename);
    end Read;
 
    function Read (Strm : UTF8_String) return Read_Result is
-      pragma Unreferenced (Strm);
    begin
-      return raise Program_Error with "Read not yet implemented";
+      return Ada_JSON.Parser.Parse (Strm);
    end Read;
 
    function Read (Strm : UTF8_Unbounded_String) return Read_Result is
-      pragma Unreferenced (Strm);
    begin
-      return raise Program_Error with "Read not yet implemented";
+      return Ada_JSON.Parser.Parse (To_String (Strm));
    end Read;
 
    function Read_File (Filename : String) return Read_Result is
-      pragma Unreferenced (Filename);
+      package SIO renames Ada.Streams.Stream_IO;
+      use type SIO.Count;
+      File : SIO.File_Type;
    begin
-      return raise Program_Error with "Read_File not yet implemented";
+      SIO.Open (File, SIO.In_File, Filename);
+      declare
+         File_Size : constant SIO.Count := SIO.Size (File);
+      begin
+         if File_Size = 0 then
+            SIO.Close (File);
+            return Ada_JSON.Parser.Parse ("");
+         end if;
+
+         declare
+            Buf : String (1 .. Natural (File_Size));
+         begin
+            String'Read (SIO.Stream (File), Buf);
+            SIO.Close (File);
+            return Ada_JSON.Parser.Parse (Buf);
+         end;
+      end;
+   exception
+      when E : others =>
+         if SIO.Is_Open (File) then
+            SIO.Close (File);
+         end if;
+         return
+           (Success => False,
+            Error   =>
+              (Line    => 0,
+               Column  => 0,
+               Message =>
+                 To_Unbounded_String
+                   (Ada.Exceptions.Exception_Message (E))));
    end Read_File;
 
    -----------
