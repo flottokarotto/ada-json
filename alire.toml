@@ -6,7 +6,7 @@ authors = ["Florian Fischer"]
 maintainers = ["Florian Fischer <flottokarotto@gmail.com>"]
 maintainers-logins = ["flottokarotto"]
 licenses = "0BSD"
-tags = ["json", "parser", "serializer", "rfc8259", "gnatcoll"]
+tags = ["json", "parser", "serializer", "rfc8259"]
 project-files = ["ada_json.gpr"]
 
 [gpr-externals]
