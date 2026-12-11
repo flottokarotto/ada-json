@@ -1,0 +1,14 @@
+name = "ada_json"
+description = "GNATCOLL.JSON-compatible JSON library for Ada with full Int_64 support"
+version = "0.1.0"
+
+authors = ["Florian Fischer"]
+maintainers = ["Florian Fischer <flottokarotto@gmail.com>"]
+maintainers-logins = ["flottokarotto"]
+licenses = "0BSD"
+tags = ["json", "parser", "serializer", "rfc8259", "gnatcoll"]
+project-files = ["ada_json.gpr"]
+
+[gpr-externals]
+ADA_JSON_BUILD_MODE = ["release", "debug", "validation"]
+ADA_JSON_LIBRARY_TYPE = ["static", "static-pic", "relocatable"]

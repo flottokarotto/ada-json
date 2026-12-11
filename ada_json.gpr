@@ -1,12 +1,35 @@
+--  SPDX-License-Identifier: 0BSD
+
 library project Ada_JSON is
+   type Build_Mode_Type is ("release", "debug", "validation");
+   Build_Mode : Build_Mode_Type := external ("ADA_JSON_BUILD_MODE", "release");
+
+   type Library_Type_Type is ("static", "static-pic", "relocatable");
+   Library_Type : Library_Type_Type :=
+     external ("ADA_JSON_LIBRARY_TYPE", "static");
+
    for Library_Name use "ada_json";
-   for Library_Dir  use "lib";
-   for Library_Kind use "static";
+   for Library_Kind use Library_Type;
    for Source_Dirs  use ("src");
-   for Object_Dir   use "obj";
+   for Object_Dir   use "obj/" & Build_Mode & "/" & Library_Type;
+   for Library_Dir  use "lib/" & Build_Mode & "/" & Library_Type;
 
    package Compiler is
-      for Default_Switches ("Ada") use
-        ("-gnat2012", "-gnata", "-gnatwa", "-gnatVa", "-g", "-O2");
+      case Build_Mode is
+         when "release" =>
+            for Default_Switches ("Ada") use
+              ("-gnat2012", "-O2", "-gnatn", "-gnatwa");
+         when "debug" =>
+            for Default_Switches ("Ada") use
+              ("-gnat2012", "-g", "-O0", "-gnata", "-gnatwa", "-gnatVa");
+         when "validation" =>
+            for Default_Switches ("Ada") use
+              ("-gnat2012", "-g", "-O2", "-gnata", "-gnatwa", "-gnatVa",
+               "-gnatwe");
+      end case;
    end Compiler;
+
+   package Install is
+      for Artifacts ("share/doc/ada_json") use ("README.md", "LICENSE");
+   end Install;
 end Ada_JSON;

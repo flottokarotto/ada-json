@@ -1,3 +1,5 @@
+--  SPDX-License-Identifier: 0BSD
+
 private package Ada_JSON.Serializer is
 
    function Serialize

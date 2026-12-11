@@ -1,3 +1,5 @@
+--  SPDX-License-Identifier: 0BSD
+
 with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Finalization;
@@ -6,8 +8,24 @@ with Ada.Strings.Unbounded.Hash;
 with Interfaces;
 
 package Ada_JSON is
+--  GNATCOLL.JSON-compatible JSON DOM, parser, and serializer for Ada 2012
+--  with first-class 64-bit signed integer (Int_64) support.
+--
+--  Semantics & Limitations:
+--  * JSON_Value uses reference-counted handle semantics: assignment shares
+--    the underlying node; use Clone for an independent deep copy.
+--  * Shared JSON_Value handles are not thread-safe across concurrent Ada
+--    tasks (reference counts are non-atomic).
+--  * Reference cycles (e.g. inserting an object into itself) are not
+--    detected and will leak memory.
+--  * Integer literals outside Int_64'Range parsed from JSON fall back to
+--    JSON_Float_Type (Long_Float).
+--  * Because Create/Set_Field overload Integer, Long_Long_Integer, and
+--    Int_64, bare integer literals must be qualified (e.g. Int_64'(42)).
 
    subtype Int_64 is Interfaces.Integer_64;
+   --  Signed 64-bit integer type backed by Interfaces.Integer_64
+
    subtype UTF8_String is String;
    subtype UTF8_Unbounded_String is Ada.Strings.Unbounded.Unbounded_String;
 
@@ -19,6 +37,7 @@ package Ada_JSON is
       JSON_String_Type,
       JSON_Array_Type,
       JSON_Object_Type);
+   --  Kind discriminant of a JSON_Value node
 
    subtype JSON_Elementary_Value_Type is
      JSON_Value_Type range JSON_Null_Type .. JSON_String_Type;
@@ -27,12 +46,16 @@ package Ada_JSON is
      JSON_Value_Type range JSON_Array_Type .. JSON_Object_Type;
 
    type JSON_Value is tagged private;
+   --  Reference-counted handle representing any JSON value
+
    type JSON_Array is private;
+   --  Value-semantic sequence of JSON_Value elements
 
    JSON_Null   : constant JSON_Value;
    Empty_Array : constant JSON_Array;
 
    Invalid_JSON_Stream : exception;
+   --  Raised by exception-based Read overloads on malformed JSON input
 
    type Parsing_Error is record
       Line    : Natural := 0;
@@ -40,6 +63,7 @@ package Ada_JSON is
       Message : Ada.Strings.Unbounded.Unbounded_String :=
         Ada.Strings.Unbounded.Null_Unbounded_String;
    end record;
+   --  1-based location and message for a JSON parsing or file-reading error
 
    type Read_Result (Success : Boolean := True) is record
       case Success is
@@ -49,8 +73,10 @@ package Ada_JSON is
             Error : Parsing_Error;
       end case;
    end record;
+   --  Result returned by non-throwing Read and Read_File functions
 
    function Format_Parsing_Error (Error : Parsing_Error) return String;
+   --  Format a Parsing_Error as "<line>:<column>: <message>"
 
    --------------------------------------
    -- Equality, Inspection and Cloning --

@@ -1,3 +1,5 @@
+--  SPDX-License-Identifier: 0BSD
+
 with Ada.Directories;
 with Ada.Streams.Stream_IO;
 with Ada.Strings;

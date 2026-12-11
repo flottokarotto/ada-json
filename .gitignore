@@ -1,6 +1,7 @@
 obj/
 lib/
 bin/
+alire/
 *.o
 *.ali
 b__*

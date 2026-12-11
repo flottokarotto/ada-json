@@ -1,13 +1,25 @@
+--  SPDX-License-Identifier: 0BSD
+
 with "../ada_json.gpr";
 
 project Ada_JSON_Tests is
    for Source_Dirs use (".");
-   for Object_Dir  use "../obj/tests";
+   for Object_Dir  use "../obj/tests/" & Ada_JSON.Build_Mode;
    for Exec_Dir    use "../bin";
    for Main        use ("test_ada_json.adb");
 
    package Compiler is
-      for Default_Switches ("Ada") use
-        ("-gnat2012", "-gnata", "-gnatwa", "-gnatVa", "-g");
+      case Ada_JSON.Build_Mode is
+         when "release" =>
+            for Default_Switches ("Ada") use
+              ("-gnat2012", "-O2", "-gnatwa");
+         when "debug" =>
+            for Default_Switches ("Ada") use
+              ("-gnat2012", "-g", "-O0", "-gnata", "-gnatwa", "-gnatVa");
+         when "validation" =>
+            for Default_Switches ("Ada") use
+              ("-gnat2012", "-g", "-O2", "-gnata", "-gnatwa", "-gnatVa",
+               "-gnatwe");
+      end case;
    end Compiler;
 end Ada_JSON_Tests;
