@@ -1,0 +1,514 @@
+with Ada.Directories;
+with Ada.Streams.Stream_IO;
+with Ada.Strings.Unbounded;
+with Ada.Text_IO;
+with Ada_JSON;
+
+procedure Test_Ada_JSON is
+
+   use Ada.Strings.Unbounded;
+   use Ada_JSON;
+   use type Int_64;
+
+   Total_Tests : Natural := 0;
+   Passed      : Natural := 0;
+
+   procedure Assert (Cond : Boolean; Msg : String) is
+   begin
+      Total_Tests := Total_Tests + 1;
+      if Cond then
+         Passed := Passed + 1;
+      else
+         Ada.Text_IO.Put_Line ("FAIL: " & Msg);
+         raise Program_Error with "Assertion failed: " & Msg;
+      end if;
+   end Assert;
+
+   procedure Test_Primitives is
+      V_Null : constant JSON_Value := Create;
+      V_Bool : constant JSON_Value := Create (True);
+      V_Int  : constant JSON_Value := Create (Integer'(42));
+      V_LLI  : constant JSON_Value := Create (Long_Long_Integer'(-123456789));
+      V_I64  : constant JSON_Value := Create (Int_64'(9_007_199_254_740_993));
+      V_Flt  : constant JSON_Value := Create (Float'(1.5));
+      V_LFlt : constant JSON_Value := Create (Long_Float'(3.14159));
+      V_Str  : constant JSON_Value := Create (UTF8_String'("hello"));
+      V_UStr : constant JSON_Value :=
+        Create (To_Unbounded_String ("world"));
+   begin
+      Assert (V_Null.Kind = JSON_Null_Type, "Create null kind");
+      Assert (V_Null = JSON_Null, "Create null equals JSON_Null");
+      Assert (V_Null.Is_Empty, "Null Is_Empty");
+      Assert (V_Null.Length = 0, "Null Length");
+
+      Assert (V_Bool.Kind = JSON_Boolean_Type, "Bool kind");
+      Assert (Boolean'(V_Bool.Get) = True, "Bool Get");
+
+      Assert (V_Int.Kind = JSON_Int_Type, "Integer kind");
+      Assert (Integer'(V_Int.Get) = 42, "Integer Get");
+      Assert (Long_Float'(V_Int.Get) = 42.0, "Integer as Long_Float");
+
+      Assert (V_LLI.Kind = JSON_Int_Type, "LLI kind");
+      Assert (Long_Long_Integer'(V_LLI.Get) = -123456789, "LLI Get");
+
+      Assert (V_I64.Kind = JSON_Int_Type, "Int_64 kind");
+      Assert (V_I64.Get_Int_64 = 9_007_199_254_740_993, "Int_64 Get_Int_64");
+      Assert
+        (Int_64'(V_I64.Get) = 9_007_199_254_740_993, "Int_64 overloaded Get");
+
+      Assert (V_Flt.Kind = JSON_Float_Type, "Float kind");
+      Assert (Float'(V_Flt.Get) = 1.5, "Float Get");
+
+      Assert (V_LFlt.Kind = JSON_Float_Type, "Long_Float kind");
+      Assert
+        (abs (V_LFlt.Get_Long_Float - 3.14159) < 1.0E-12,
+         "Long_Float Get_Long_Float");
+
+      Assert (V_Str.Kind = JSON_String_Type, "String kind");
+      Assert (UTF8_String'(V_Str.Get) = "hello", "String Get");
+
+      Assert (V_UStr.Kind = JSON_String_Type, "Unbounded_String kind");
+      Assert
+        (UTF8_Unbounded_String'(V_UStr.Get) = To_Unbounded_String ("world"),
+         "Unbounded_String Get");
+   end Test_Primitives;
+
+   procedure Test_Int_64_Edge_Cases is
+      V_Min   : constant JSON_Value := Create (Int_64'First);
+      V_Max   : constant JSON_Value := Create (Int_64'Last);
+      V_Zero  : constant JSON_Value := Create (Int_64'(0));
+      V_Neg1  : constant JSON_Value := Create (Int_64'(-1));
+      V_P53   : constant JSON_Value := Create (Int_64'(2**53 + 1));
+      V_N53   : constant JSON_Value := Create (Int_64'(-(2**53) - 1));
+      Raised  : Boolean := False;
+      Dummy   : Integer;
+      R_Min   : Read_Result;
+      R_Max   : Read_Result;
+      R_OverP : Read_Result;
+      R_OverN : Read_Result;
+   begin
+      Assert (V_Min.Get_Int_64 = Int_64'First, "Int_64'First exact value");
+      Assert (V_Max.Get_Int_64 = Int_64'Last, "Int_64'Last exact value");
+      Assert (V_Zero.Get_Int_64 = 0, "Int_64 zero");
+      Assert (V_Neg1.Get_Int_64 = -1, "Int_64 -1");
+      Assert (V_P53.Get_Int_64 = 9_007_199_254_740_993, "2**53 + 1 exact");
+      Assert (V_N53.Get_Int_64 = -9_007_199_254_740_993, "-2**53 - 1 exact");
+
+      begin
+         Dummy := V_Max.Get;
+         Assert (Dummy = 0 and then False, "Should have raised Constraint_Error");
+      exception
+         when Constraint_Error =>
+            Raised := True;
+      end;
+      Assert (Raised, "Int_64'Last Get as Integer raises Constraint_Error");
+
+      Assert
+        (UTF8_String'(Write (V_Min)) = "-9223372036854775808",
+         "Serialize Int_64'First exact");
+      Assert
+        (UTF8_String'(Write (V_Max)) = "9223372036854775807",
+         "Serialize Int_64'Last exact");
+
+      R_Min := Read (UTF8_String'(Write (V_Min)));
+      R_Max := Read (UTF8_String'(Write (V_Max)));
+      Assert (R_Min.Success, "Parse Int_64'First succeeds");
+      Assert (R_Max.Success, "Parse Int_64'Last succeeds");
+      Assert
+        (R_Min.Value.Kind = JSON_Int_Type
+         and then R_Min.Value.Get_Int_64 = Int_64'First,
+         "Round-trip Int_64'First");
+      Assert
+        (R_Max.Value.Kind = JSON_Int_Type
+         and then R_Max.Value.Get_Int_64 = Int_64'Last,
+         "Round-trip Int_64'Last");
+
+      R_OverP := Read ("9223372036854775808");
+      R_OverN := Read ("-9223372036854775809");
+      Assert (R_OverP.Success, "Positive Int_64 overflow parses as float");
+      Assert
+        (R_OverP.Value.Kind = JSON_Float_Type,
+         "Positive Int_64 overflow yields JSON_Float_Type");
+      Assert (R_OverN.Success, "Negative Int_64 overflow parses as float");
+      Assert
+        (R_OverN.Value.Kind = JSON_Float_Type,
+         "Negative Int_64 overflow yields JSON_Float_Type");
+   end Test_Int_64_Edge_Cases;
+
+   procedure Test_Objects is
+      Obj       : constant JSON_Value := Create_Object;
+      Arr       : JSON_Array := Empty_Array;
+      Keys_Seen : Unbounded_String := Null_Unbounded_String;
+
+      procedure Collect_Key (Name : UTF8_String; Value : JSON_Value) is
+         pragma Unreferenced (Value);
+      begin
+         if Length (Keys_Seen) > 0 then
+            Append (Keys_Seen, ",");
+         end if;
+         Append (Keys_Seen, Name);
+      end Collect_Key;
+
+      procedure Accum_Int
+        (Sum   : in out Int_64;
+         Name  : UTF8_String;
+         Value : JSON_Value)
+      is
+         pragma Unreferenced (Name);
+      begin
+         if Value.Kind = JSON_Int_Type then
+            Sum := Sum + Value.Get_Int_64;
+         end if;
+      end Accum_Int;
+
+      procedure Sum_Ints is new Gen_Map_JSON_Object
+        (Mapped => Int_64,
+         CB     => Accum_Int);
+
+      Total : Int_64 := 0;
+   begin
+      Assert (Obj.Kind = JSON_Object_Type, "Create_Object kind");
+      Assert (Obj.Is_Empty, "New object is empty");
+      Assert (Obj.Length = 0, "New object length 0");
+      Assert (not Obj.Has_Field ("missing"), "Has_Field missing false");
+      Assert (Obj.Get ("missing") = JSON_Null, "Get missing returns JSON_Null");
+      Assert (not JSON_Null.Has_Field ("any"), "Has_Field on JSON_Null false");
+
+      Obj.Set_Field ("flag", True);
+      Obj.Set_Field ("small", Integer'(7));
+      Obj.Set_Field ("lli", Long_Long_Integer'(99));
+      Obj.Set_Field ("big", Int_64'(1_000_000_000_000));
+      Obj.Set_Field ("flt", Float'(2.5));
+      Obj.Set_Field_Long_Float ("lflt", 6.25);
+      Obj.Set_Field ("name", UTF8_String'("Ada"));
+      Obj.Set_Field ("uname", To_Unbounded_String ("2012"));
+      Append (Arr, Create (Int_64'(10)));
+      Obj.Set_Field ("arr", Arr);
+
+      Obj.Set_Field_If_Not_Empty ("empty_s", UTF8_String'(""));
+      Obj.Set_Field_If_Not_Empty ("empty_u", Null_Unbounded_String);
+      Obj.Set_Field_If_Not_Empty ("empty_a", Empty_Array);
+      Obj.Set_Field_If_Not_Empty ("nonempty_s", UTF8_String'("ok"));
+
+      Assert (not Obj.Has_Field ("empty_s"), "Set_Field_If_Not_Empty str skip");
+      Assert (not Obj.Has_Field ("empty_u"), "Set_Field_If_Not_Empty ustr skip");
+      Assert (not Obj.Has_Field ("empty_a"), "Set_Field_If_Not_Empty arr skip");
+      Assert (Obj.Has_Field ("nonempty_s"), "Set_Field_If_Not_Empty str set");
+
+      Assert (Boolean'(Obj.Get ("flag")) = True, "Obj Get bool");
+      Assert (Integer'(Obj.Get ("small")) = 7, "Obj Get int");
+      Assert (Long_Long_Integer'(Obj.Get ("lli")) = 99, "Obj Get lli");
+      Assert (Int_64'(Obj.Get ("big")) = 1_000_000_000_000, "Obj Get Int_64");
+      Assert (Float'(Obj.Get ("flt")) = 2.5, "Obj Get float");
+      Assert (Long_Float'(Obj.Get ("lflt")) = 6.25, "Obj Get long_float");
+      Assert (UTF8_String'(Obj.Get ("name")) = "Ada", "Obj Get string");
+      Assert
+        (UTF8_Unbounded_String'(Obj.Get ("uname")) =
+         To_Unbounded_String ("2012"),
+         "Obj Get unbounded");
+      Assert (Length (JSON_Array'(Obj.Get ("arr"))) = 1, "Obj Get array");
+
+      --  Overwrite existing field preserves insertion order
+      Obj.Set_Field ("flag", False);
+      Assert (Boolean'(Obj.Get ("flag")) = False, "Obj overwrite field");
+      Obj.Map_JSON_Object (Collect_Key'Access);
+      Assert
+        (To_String (Keys_Seen) =
+         "flag,small,lli,big,flt,lflt,name,uname,arr,nonempty_s",
+         "Insertion order preserved on overwrite");
+
+      Sum_Ints (Obj, Total);
+      Assert
+        (Total = Int_64'(7) + Int_64'(99) + Int_64'(1_000_000_000_000),
+         "Gen_Map_JSON_Object sums Int_64 fields");
+
+      Obj.Unset_Field ("nonempty_s");
+      Assert (not Obj.Has_Field ("nonempty_s"), "Unset_Field removes key");
+
+      Obj.Sort_Fields;
+      Keys_Seen := Null_Unbounded_String;
+      Obj.Map_JSON_Object (Collect_Key'Access);
+      Assert
+        (To_String (Keys_Seen) = "arr,big,flag,flt,lflt,lli,name,small,uname",
+         "Sort_Fields sorts keys alphabetically");
+
+      Obj.Clear;
+      Assert (Obj.Is_Empty and then Obj.Length = 0, "Clear empties object");
+   end Test_Objects;
+
+   procedure Test_Arrays is
+      Arr  : JSON_Array := Empty_Array;
+      Arr2 : JSON_Array := Empty_Array;
+      Arr3 : JSON_Array;
+      Val  : JSON_Value;
+      Idx  : Positive;
+      Sum  : Int_64 := 0;
+
+      function Less_Int (Left, Right : JSON_Value) return Boolean is
+      begin
+         return Left.Get_Int_64 < Right.Get_Int_64;
+      end Less_Int;
+   begin
+      Assert (Is_Empty (Arr), "Empty_Array is empty");
+      Assert (Length (Arr) = 0, "Empty_Array length 0");
+
+      Append (Arr, Create (Int_64'(30)));
+      Append (Arr, Create (Int_64'(10)));
+      Prepend (Arr, Create (Int_64'(20)));
+      Assert (Length (Arr) = 3, "Array length after append/prepend");
+      Assert (Get (Arr, 1).Get_Int_64 = 20, "Prepend placed at index 1");
+      Assert (Array_Element (Arr, 2).Get_Int_64 = 30, "Array_Element index 2");
+
+      Set_Element (Arr, 2, Create (Int_64'(5)));
+      Assert (Get (Arr, 2).Get_Int_64 = 5, "Set_Element updated index 2");
+
+      Idx := Array_First (Arr);
+      while Array_Has_Element (Arr, Idx) loop
+         Sum := Sum + Array_Element (Arr, Idx).Get_Int_64;
+         Idx := Array_Next (Arr, Idx);
+      end loop;
+      Assert (Sum = 35, "Array iteration helpers");
+
+      Sort (Arr, Less_Int'Access);
+      Assert (Get (Arr, 1).Get_Int_64 = 5, "Sorted element 1");
+      Assert (Get (Arr, 2).Get_Int_64 = 10, "Sorted element 2");
+      Assert (Get (Arr, 3).Get_Int_64 = 20, "Sorted element 3");
+
+      Append (Arr2, Create (Int_64'(40)));
+      Arr3 := Arr & Arr2;
+      Assert (Length (Arr3) = 4, "Array & Array");
+      Arr3 := Arr3 & Create (Int_64'(50));
+      Assert (Length (Arr3) = 5 and then Get (Arr3, 5).Get_Int_64 = 50,
+              "Array & JSON_Value");
+
+      Val := Create (Arr);
+      Assert (Val.Kind = JSON_Array_Type and then Val.Length = 3,
+              "JSON_Value array wrapper");
+      Val.Append (Create (Int_64'(99)));
+      Assert (Val.Length = 4, "JSON_Value Append");
+      Val.Sort (Less_Int'Access);
+      Assert (Get (JSON_Array'(Val.Get), 4).Get_Int_64 = 99,
+              "JSON_Value Sort");
+      Val.Clear;
+      Assert (Val.Is_Empty, "JSON_Value Clear array");
+
+      Clear (Arr);
+      Assert (Is_Empty (Arr), "Clear JSON_Array");
+   end Test_Arrays;
+
+   procedure Test_Clone_And_Equality is
+      A      : constant JSON_Value := Create_Object;
+      B      : JSON_Value;
+      C      : JSON_Value;
+      D      : constant JSON_Value := Create_Object;
+      Inner  : constant JSON_Value := Create_Object;
+   begin
+      Inner.Set_Field ("x", Int_64'(1));
+      A.Set_Field ("inner", Inner);
+      A.Set_Field ("k", UTF8_String'("v"));
+
+      --  Reference semantics on assignment
+      B := A;
+      B.Set_Field ("k", UTF8_String'("changed"));
+      Assert (UTF8_String'(A.Get ("k")) = "changed",
+              "Assignment shares underlying handle");
+
+      --  Deep Clone isolates mutations
+      C := A.Clone;
+      C.Set_Field ("k", UTF8_String'("cloned"));
+      C.Get ("inner").Set_Field ("x", Int_64'(999));
+      Assert (UTF8_String'(A.Get ("k")) = "changed",
+              "Clone isolates top-level mutation");
+      Assert (Int_64'(A.Get ("inner").Get ("x")) = 1,
+              "Clone isolates nested mutation");
+      Assert (A /= C, "Mutated clone /= original");
+
+      --  Order-independent object equality
+      D.Set_Field ("k", UTF8_String'("changed"));
+      D.Set_Field ("inner", Create_Object);
+      D.Get ("inner").Set_Field ("x", Int_64'(1));
+      Assert (A = D, "Object equality is order-independent");
+   end Test_Clone_And_Equality;
+
+   procedure Test_Parser_Valid is
+      BOM    : constant String :=
+        Character'Val (16#EF#) & Character'Val (16#BB#) & Character'Val (16#BF#);
+      Sample : constant String :=
+        BOM
+        & " {" & ASCII.LF
+        & "  ""null"": null," & ASCII.LF
+        & "  ""bools"": [true, false]," & ASCII.LF
+        & "  ""i64_max"": 9223372036854775807," & ASCII.LF
+        & "  ""i64_min"": -9223372036854775808," & ASCII.LF
+        & "  ""flt"": -12.5e+2," & ASCII.LF
+        & "  ""esc"": ""\""\\\/\b\f\n\r\t""," & ASCII.LF
+        & "  ""bmp"": ""\u00E4-\u20AC""," & ASCII.LF
+        & "  ""emoji"": ""\uD83D\uDE00""" & ASCII.LF
+        & "} ";
+      Res    : constant Read_Result := Read (Sample);
+      V      : JSON_Value;
+      Tmp    : constant String := "/tmp/ada_json_test_file.json";
+      F      : Ada.Streams.Stream_IO.File_Type;
+      F_Res  : Read_Result;
+      Miss   : Read_Result;
+   begin
+      Assert (Res.Success, "Valid complex JSON with BOM parses");
+      V := Res.Value;
+      Assert (V.Get ("null") = JSON_Null, "Parsed null");
+      Assert
+        (Boolean'(Get (JSON_Array'(V.Get ("bools")), 1).Get) = True
+         and then Boolean'(Get (JSON_Array'(V.Get ("bools")), 2).Get) = False,
+         "Parsed bool array");
+      Assert (V.Get ("i64_max").Get_Int_64 = Int_64'Last, "Parsed Int_64'Last");
+      Assert (V.Get ("i64_min").Get_Int_64 = Int_64'First, "Parsed Int_64'First");
+      Assert
+        (abs (V.Get ("flt").Get_Long_Float - (-1250.0)) < 1.0E-9,
+         "Parsed exponent float");
+      Assert
+        (UTF8_String'(V.Get ("esc")) =
+         """" & "\" & "/" & ASCII.BS & ASCII.FF & ASCII.LF & ASCII.CR
+         & ASCII.HT,
+         "Parsed standard escapes");
+      Assert
+        (UTF8_String'(V.Get ("bmp")) =
+         Character'Val (16#C3#) & Character'Val (16#A4#) & "-"
+         & Character'Val (16#E2#) & Character'Val (16#82#)
+         & Character'Val (16#AC#),
+         "Parsed \uXXXX BMP to UTF-8");
+      Assert
+        (UTF8_String'(V.Get ("emoji")) =
+         Character'Val (16#F0#) & Character'Val (16#9F#)
+         & Character'Val (16#98#) & Character'Val (16#80#),
+         "Parsed UTF-16 surrogate pair to 4-byte UTF-8");
+
+      --  Read_File test
+      Ada.Streams.Stream_IO.Create
+        (F, Ada.Streams.Stream_IO.Out_File, Tmp);
+      String'Write (Ada.Streams.Stream_IO.Stream (F), Sample);
+      Ada.Streams.Stream_IO.Close (F);
+
+      F_Res := Read_File (Tmp);
+      Ada.Directories.Delete_File (Tmp);
+      Assert (F_Res.Success and then F_Res.Value = V,
+              "Read_File matches Read");
+
+      Miss := Read_File ("/tmp/ada_json_does_not_exist_12345.json");
+      Assert (not Miss.Success, "Read_File on missing file fails cleanly");
+   end Test_Parser_Valid;
+
+   procedure Expect_Parse_Error (Input : String; Desc : String) is
+      Res    : constant Read_Result := Read (Input);
+      Raised : Boolean := False;
+      Dummy  : JSON_Value;
+   begin
+      Assert (not Res.Success, "Expected error for: " & Desc);
+      Assert (Res.Error.Line >= 1 and then Res.Error.Column >= 1,
+              "Non-zero line/column for: " & Desc);
+      Assert (Format_Parsing_Error (Res.Error)'Length > 0,
+              "Format_Parsing_Error non-empty for: " & Desc);
+      begin
+         Dummy := Read (Input, "test.json");
+      exception
+         when Invalid_JSON_Stream =>
+            Raised := True;
+      end;
+      Assert (Raised, "Read raises Invalid_JSON_Stream for: " & Desc);
+   end Expect_Parse_Error;
+
+   procedure Test_Parser_Errors is
+      Deep : Unbounded_String;
+   begin
+      Expect_Parse_Error ("", "empty input");
+      Expect_Parse_Error ("   " & ASCII.LF & "  ", "whitespace only");
+      Expect_Parse_Error ("123 456", "trailing token");
+      Expect_Parse_Error ("[1, 2,]", "trailing comma in array");
+      Expect_Parse_Error ("{""a"": 1,}", "trailing comma in object");
+      Expect_Parse_Error ("""unterminated", "unterminated string");
+      Expect_Parse_Error ("""a" & ASCII.LF & "b""", "unescaped control char");
+      Expect_Parse_Error ("""\x""", "invalid escape");
+      Expect_Parse_Error ("""\uD83D""", "lone high surrogate");
+      Expect_Parse_Error ("""\uD83Dabc""", "high surrogate not followed by \\u");
+      Expect_Parse_Error ("""\uDE00""", "lone low surrogate");
+      Expect_Parse_Error ("01", "leading zero");
+      Expect_Parse_Error ("-01", "negative leading zero");
+      Expect_Parse_Error (".5", "leading dot");
+      Expect_Parse_Error ("1.", "trailing dot");
+      Expect_Parse_Error ("+1", "leading plus");
+      Expect_Parse_Error ("1e", "incomplete exponent");
+      Expect_Parse_Error ("1e+", "incomplete exponent sign");
+      Expect_Parse_Error ("[1, 2}", "mismatched bracket");
+      Expect_Parse_Error ("{1: 2}", "non-string object key");
+
+      for I in 1 .. 520 loop
+         pragma Unreferenced (I);
+         Append (Deep, "[");
+      end loop;
+      for I in 1 .. 520 loop
+         pragma Unreferenced (I);
+         Append (Deep, "]");
+      end loop;
+      Expect_Parse_Error (To_String (Deep), "nesting depth > 512");
+   end Test_Parser_Errors;
+
+   procedure Test_Serializer is
+      Obj       : constant JSON_Value := Create_Object;
+      Arr       : JSON_Array := Empty_Array;
+      Expected_Compact : constant String :=
+        "{""id"":9223372036854775807,""arr"":[1,true,null,""a\nb""],""empty"":{}}";
+      Expected_Pretty : constant String :=
+        "{" & ASCII.LF
+        & "  ""id"": 9223372036854775807," & ASCII.LF
+        & "  ""arr"": [" & ASCII.LF
+        & "    1," & ASCII.LF
+        & "    true," & ASCII.LF
+        & "    null," & ASCII.LF
+        & "    ""a\nb""" & ASCII.LF
+        & "  ]," & ASCII.LF
+        & "  ""empty"": {}" & ASCII.LF
+        & "}";
+      Ctrl : constant String := "" & Character'Val (1) & ASCII.CR & ASCII.HT;
+      V_Ctrl : constant JSON_Value := Create (Ctrl);
+      R1 : Read_Result;
+      R2 : Read_Result;
+   begin
+      Append (Arr, Create (Int_64'(1)));
+      Append (Arr, Create (True));
+      Append (Arr, JSON_Null);
+      Append (Arr, Create ("a" & ASCII.LF & "b"));
+
+      Obj.Set_Field ("id", Int_64'Last);
+      Obj.Set_Field ("arr", Arr);
+      Obj.Set_Field ("empty", Create_Object);
+
+      Assert
+        (UTF8_String'(Write (Obj, Compact => True)) = Expected_Compact,
+         "Compact serialization exact match");
+      Assert
+        (UTF8_String'(Write (Obj, Compact => False)) = Expected_Pretty,
+         "Pretty serialization exact match");
+      Assert
+        (UTF8_String'(Write (V_Ctrl)) = """\u0001\r\t""",
+         "Control character escaping");
+
+      R1 := Read (UTF8_String'(Write (Obj, Compact => True)));
+      R2 := Read (UTF8_String'(Write (Obj, Compact => False)));
+      Assert (R1.Success and then R1.Value = Obj,
+              "Compact round-trip equality");
+      Assert (R2.Success and then R2.Value = Obj,
+              "Pretty round-trip equality");
+   end Test_Serializer;
+
+begin
+   Test_Primitives;
+   Test_Int_64_Edge_Cases;
+   Test_Objects;
+   Test_Arrays;
+   Test_Clone_And_Equality;
+   Test_Parser_Valid;
+   Test_Parser_Errors;
+   Test_Serializer;
+
+   Ada.Text_IO.Put_Line
+     ("All" & Natural'Image (Passed) & " /" & Natural'Image (Total_Tests)
+      & " assertions passed.");
+end Test_Ada_JSON;
