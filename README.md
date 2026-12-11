@@ -15,6 +15,7 @@ A standalone Ada 2012 JSON library (`Ada_JSON`) modeled after the `GNATCOLL.JSON
   - Optional UTF-8 BOM handling, RFC 3629 UTF-8 sequence validation, `\uXXXX` BMP escapes, and UTF-16 surrogate pair decoding to UTF-8.
   - Compact (`Compact => True`) and 2-space pretty-printed (`Compact => False`) output; invalid floats (`NaN`, `Inf`) raise `Constraint_Error`.
 - **O(1) object field lookup**: Object fields preserve insertion order while supporting hash-indexed field lookups and updates.
+- **String utility helpers (`Ada_JSON.Utility`)**: `Escape_String`, `Escape_Non_ASCII_String`, and `Un_Escape_String` (`GNATCOLL.JSON.Utility`-compatible).
 
 ## Building & Testing
 

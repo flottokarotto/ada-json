@@ -8,6 +8,7 @@ with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Ada.Unchecked_Conversion;
 with Ada_JSON;
+with Ada_JSON.Utility;
 with Interfaces;
 
 procedure Test_Ada_JSON is
@@ -757,6 +758,118 @@ procedure Test_Ada_JSON is
               "Round-trip mixed escaped/UTF-8 object");
    end Test_Lazy_Index_And_Escaped_Keys;
 
+   procedure Test_Utility is
+      use Ada_JSON.Utility;
+
+      procedure Expect_Utility_Error (Call_Kind : Positive; Input : String; Desc : String) is
+         Raised : Boolean := False;
+         Dummy  : Unbounded_String;
+      begin
+         begin
+            if Call_Kind = 1 then
+               Dummy := Escape_Non_ASCII_String (Input);
+            else
+               Dummy := Un_Escape_String (Input);
+            end if;
+            Assert (Length (Dummy) = 0 and then False,
+                    "Expected Invalid_JSON_Stream for " & Desc);
+         exception
+            when Invalid_JSON_Stream =>
+               Raised := True;
+         end;
+         Assert (Raised, "Invalid_JSON_Stream raised for " & Desc);
+      end Expect_Utility_Error;
+
+      Ae       : constant String := Character'Val (16#C3#) & Character'Val (16#A4#);
+      Eur      : constant String :=
+        Character'Val (16#E2#) & Character'Val (16#82#) & Character'Val (16#AC#);
+      Emo      : constant String :=
+        Character'Val (16#F0#) & Character'Val (16#9F#)
+        & Character'Val (16#98#) & Character'Val (16#80#);
+      Ctrl_All : constant String :=
+        "" & Character'Val (0) & ASCII.BS & ASCII.FF & ASCII.LF & ASCII.CR
+        & ASCII.HT & Character'Val (16#1F#) & """\";
+      U8_Mix   : constant String := "hi-" & Ae & "-" & Eur & "-" & Emo;
+      Wrapped  : constant String := "prefix ""a\nb"" suffix";
+      Slice_Raised : Boolean := False;
+      Dummy_U  : Unbounded_String;
+   begin
+      --  Escape_String
+      Assert (UTF8_String'(Escape_String ("")) = """""",
+              "Escape_String empty");
+      Assert (UTF8_String'(Escape_String ("plain")) = """plain""",
+              "Escape_String plain ASCII");
+      Assert
+        (UTF8_String'(Escape_String (Ctrl_All)) =
+         """\u0000\b\f\n\r\t\u001F\""\\""",
+         "Escape_String control chars, quotes, backslash");
+      Assert (UTF8_String'(Escape_String (U8_Mix)) = """" & U8_Mix & """",
+              "Escape_String preserves valid UTF-8");
+      Assert
+        (UTF8_Unbounded_String'(Escape_String ("ok")) =
+         To_Unbounded_String ("""ok"""),
+         "Escape_String Unbounded_String overload");
+
+      --  Escape_Non_ASCII_String
+      Assert (UTF8_String'(Escape_Non_ASCII_String ("abc")) = """abc""",
+              "Escape_Non_ASCII_String plain ASCII");
+      Assert
+        (UTF8_String'(Escape_Non_ASCII_String (Ctrl_All)) =
+         """\u0000\b\f\n\r\t\u001F\""\\""",
+         "Escape_Non_ASCII_String control chars");
+      Assert
+        (UTF8_String'(Escape_Non_ASCII_String (U8_Mix)) =
+         """hi-\u00E4-\u20AC-\uD83D\uDE00""",
+         "Escape_Non_ASCII_String BMP and surrogate pair");
+      Assert
+        (UTF8_Unbounded_String'(Escape_Non_ASCII_String (Ae)) =
+         To_Unbounded_String ("""\u00E4"""),
+         "Escape_Non_ASCII_String Unbounded_String overload");
+
+      Expect_Utility_Error
+        (1, "bad" & Character'Val (16#80#),
+         "Escape_Non_ASCII_String lone continuation");
+      Expect_Utility_Error
+        (1, "bad" & Character'Val (16#ED#) & Character'Val (16#A0#)
+         & Character'Val (16#80#),
+         "Escape_Non_ASCII_String raw surrogate");
+
+      --  Un_Escape_String round-trips
+      Assert
+        (UTF8_String'(Un_Escape_String (UTF8_String'(Escape_String (Ctrl_All)))) =
+         Ctrl_All,
+         "Un_Escape_String round-trip Escape_String controls");
+      Assert
+        (UTF8_String'(Un_Escape_String (UTF8_String'(Escape_String (U8_Mix)))) =
+         U8_Mix,
+         "Un_Escape_String round-trip Escape_String UTF-8");
+      Assert
+        (UTF8_String'(Un_Escape_String
+           (UTF8_String'(Escape_Non_ASCII_String (U8_Mix)))) = U8_Mix,
+         "Un_Escape_String round-trip Escape_Non_ASCII_String");
+      Assert
+        (Un_Escape_String (Wrapped, 8, 13) =
+         To_Unbounded_String ("a" & ASCII.LF & "b"),
+         "Un_Escape_String slice overload");
+
+      --  Un_Escape_String error cases
+      Expect_Utility_Error (2, "unquoted", "Un_Escape_String unquoted");
+      Expect_Utility_Error (2, "123", "Un_Escape_String non-string token");
+      Expect_Utility_Error (2, """\q""", "Un_Escape_String invalid escape");
+      Expect_Utility_Error (2, """\uD83D""", "Un_Escape_String lone surrogate");
+      Expect_Utility_Error (2, """a""""b""", "Un_Escape_String trailing token");
+
+      begin
+         Dummy_U := Un_Escape_String (Wrapped, 10, 5);
+         Assert (Length (Dummy_U) = 0 and then False,
+                 "Expected Invalid_JSON_Stream for reversed slice");
+      exception
+         when Invalid_JSON_Stream =>
+            Slice_Raised := True;
+      end;
+      Assert (Slice_Raised, "Un_Escape_String invalid slice bounds");
+   end Test_Utility;
+
 begin
    Test_Primitives;
    Test_Int_64_Edge_Cases;
@@ -771,6 +884,7 @@ begin
    Test_RFC8259_Suite;
    Test_Large_Object;
    Test_Lazy_Index_And_Escaped_Keys;
+   Test_Utility;
 
    Ada.Text_IO.Put_Line
      ("All" & Natural'Image (Passed) & " /" & Natural'Image (Total_Tests)
