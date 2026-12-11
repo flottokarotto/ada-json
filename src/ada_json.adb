@@ -1,6 +1,7 @@
 with Ada.Strings;
 with Ada.Strings.Fixed;
 with Ada.Unchecked_Deallocation;
+with Ada_JSON.Serializer;
 
 package body Ada_JSON is
 
@@ -913,18 +914,16 @@ package body Ada_JSON is
      (Item    : JSON_Value;
       Compact : Boolean := True) return UTF8_String
    is
-      pragma Unreferenced (Item, Compact);
    begin
-      return raise Program_Error with "Write not yet implemented";
+      return To_String (Ada_JSON.Serializer.Serialize (Item, Compact));
    end Write;
 
    function Write
      (Item    : JSON_Value;
       Compact : Boolean := True) return UTF8_Unbounded_String
    is
-      pragma Unreferenced (Item, Compact);
    begin
-      return raise Program_Error with "Write not yet implemented";
+      return Ada_JSON.Serializer.Serialize (Item, Compact);
    end Write;
 
 end Ada_JSON;
