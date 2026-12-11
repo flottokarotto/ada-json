@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-11
+
+### Changed
+- Zero-allocation object field lookups using `Ada.Containers.Indefinite_Hashed_Maps` (`UTF8_String` keys) and a lazy hash index (`Index_Threshold := 16`) for small objects.
+- Slice/chunk-based string parsing (`Parse_String_Token`) and escaping (`Append_Escaped_String`), plus in-place array construction in `Parse_Array`.
+- By-reference container iteration (`Constant_Reference`) in equality, cloning, typed object `Get`, and serialization.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
