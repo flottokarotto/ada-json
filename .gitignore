@@ -1,0 +1,7 @@
+obj/
+lib/
+bin/
+*.o
+*.ali
+b__*
+*.lexch
