@@ -33,36 +33,44 @@ package body Ada_JSON.Serializer is
      (Buf : in out Unbounded_String;
       Str : UTF8_String)
    is
-      Code : Natural;
+      Code        : Natural;
+      Chunk_Start : Positive := Str'First;
+      C           : Character;
    begin
       Append (Buf, '"');
-      for C of Str loop
-         case C is
-            when '"' =>
-               Append (Buf, "\""");
-            when '\' =>
-               Append (Buf, "\\");
-            when ASCII.BS =>
-               Append (Buf, "\b");
-            when ASCII.FF =>
-               Append (Buf, "\f");
-            when ASCII.LF =>
-               Append (Buf, "\n");
-            when ASCII.CR =>
-               Append (Buf, "\r");
-            when ASCII.HT =>
-               Append (Buf, "\t");
-            when others =>
-               Code := Character'Pos (C);
-               if Code < 16#20# then
+      for I in Str'Range loop
+         C := Str (I);
+         if C = '"' or else C = '\' or else Character'Pos (C) < 16#20# then
+            if I > Chunk_Start then
+               Append (Buf, Str (Chunk_Start .. I - 1));
+            end if;
+            case C is
+               when '"' =>
+                  Append (Buf, "\""");
+               when '\' =>
+                  Append (Buf, "\\");
+               when ASCII.BS =>
+                  Append (Buf, "\b");
+               when ASCII.FF =>
+                  Append (Buf, "\f");
+               when ASCII.LF =>
+                  Append (Buf, "\n");
+               when ASCII.CR =>
+                  Append (Buf, "\r");
+               when ASCII.HT =>
+                  Append (Buf, "\t");
+               when others =>
+                  Code := Character'Pos (C);
                   Append (Buf, "\u00");
                   Append (Buf, Hex_Digits (Code / 16 + 1));
                   Append (Buf, Hex_Digits (Code mod 16 + 1));
-               else
-                  Append (Buf, C);
-               end if;
-         end case;
+            end case;
+            Chunk_Start := I + 1;
+         end if;
       end loop;
+      if Chunk_Start <= Str'Last then
+         Append (Buf, Str (Chunk_Start .. Str'Last));
+      end if;
       Append (Buf, '"');
    end Append_Escaped_String;
 
@@ -132,10 +140,9 @@ package body Ada_JSON.Serializer is
      (Buf   : in out Unbounded_String;
       Depth : Natural) is
    begin
-      for I in 1 .. Depth loop
-         pragma Unreferenced (I);
-         Append (Buf, "  ");
-      end loop;
+      if Depth > 0 then
+         Append (Buf, (1 .. Depth * 2 => ' '));
+      end if;
    end Append_Indent;
 
    ------------------
@@ -191,7 +198,7 @@ package body Ada_JSON.Serializer is
                   end if;
                   Append_Value
                     (Buf     => Buf,
-                     Item    => Get (Item.Data.Arr_Value, I),
+                     Item    => Item.Data.Arr_Value.Vals.Constant_Reference (I),
                      Compact => Compact,
                      Depth   => Depth + 1);
                end loop;
@@ -214,8 +221,8 @@ package body Ada_JSON.Serializer is
                Append (Buf, '{');
                for I in 1 .. Len loop
                   declare
-                     F : constant Object_Field :=
-                       Item.Data.Obj_Value.Element (I);
+                     F : Field_Vectors.Constant_Reference_Type renames
+                       Item.Data.Obj_Value.Constant_Reference (I);
                   begin
                      if I > 1 then
                         Append (Buf, ',');

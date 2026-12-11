@@ -1,10 +1,10 @@
 --  SPDX-License-Identifier: 0BSD
 
-with Ada.Containers.Hashed_Maps;
+with Ada.Containers.Indefinite_Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Finalization;
+with Ada.Strings.Hash;
 with Ada.Strings.Unbounded;
-with Ada.Strings.Unbounded.Hash;
 with Interfaces;
 
 package Ada_JSON is
@@ -430,11 +430,11 @@ private
      (Index_Type   => Positive,
       Element_Type => Object_Field);
 
-   package Field_Index_Maps is new Ada.Containers.Hashed_Maps
-     (Key_Type        => UTF8_Unbounded_String,
+   package Field_Index_Maps is new Ada.Containers.Indefinite_Hashed_Maps
+     (Key_Type        => UTF8_String,
       Element_Type    => Positive,
-      Hash            => Ada.Strings.Unbounded.Hash,
-      Equivalent_Keys => Ada.Strings.Unbounded."=");
+      Hash            => Ada.Strings.Hash,
+      Equivalent_Keys => "=");
 
    type JSON_Value_Record (Kind : JSON_Value_Type) is record
       Ref_Count : Natural := 1;

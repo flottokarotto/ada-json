@@ -38,9 +38,13 @@ package body Ada_JSON.Parser is
       Input : String;
       Value : out Interfaces.Unsigned_32) return Boolean;
 
-   function Parse_String
-     (S     : in out Parser_State;
-      Input : String) return Unbounded_String;
+   procedure Parse_String_Token
+     (S           : in out Parser_State;
+      Input       : String;
+      Used_Buffer : out Boolean;
+      Slice_First : out Positive;
+      Slice_Last  : out Natural;
+      Buf         : out Unbounded_String);
 
    function Parse_Number
      (S     : in out Parser_State;
@@ -121,15 +125,26 @@ package body Ada_JSON.Parser is
    ---------------------
 
    procedure Skip_Whitespace (S : in out Parser_State; Input : String) is
+      I    : Integer := S.Idx;
+      Last : constant Integer := S.Last;
+      Line : Positive := S.Line;
+      Col  : Positive := S.Column;
    begin
-      while not At_End (S) loop
-         case Current (S, Input) is
-            when ' ' | ASCII.HT | ASCII.LF | ASCII.CR =>
-               Advance (S, Input);
+      while I <= Last loop
+         case Input (I) is
+            when ' ' | ASCII.HT | ASCII.CR =>
+               Col := Col + 1;
+            when ASCII.LF =>
+               Line := Line + 1;
+               Col := 1;
             when others =>
                exit;
          end case;
+         I := I + 1;
       end loop;
+      S.Idx := I;
+      S.Line := Line;
+      S.Column := Col;
    end Skip_Whitespace;
 
    -----------------
@@ -218,34 +233,73 @@ package body Ada_JSON.Parser is
       return True;
    end Parse_Hex4;
 
-   ------------------
-   -- Parse_String --
-   ------------------
+   ------------------------
+   -- Parse_String_Token --
+   ------------------------
 
-   function Parse_String
-     (S     : in out Parser_State;
-      Input : String) return Unbounded_String
+   procedure Parse_String_Token
+     (S           : in out Parser_State;
+      Input       : String;
+      Used_Buffer : out Boolean;
+      Slice_First : out Positive;
+      Slice_Last  : out Natural;
+      Buf         : out Unbounded_String)
    is
       use Interfaces;
-      Result : Unbounded_String;
-      C      : Character;
-      CP     : Unsigned_32;
-      Low    : Unsigned_32;
+      C              : Character;
+      CP             : Unsigned_32;
+      Low            : Unsigned_32;
+      First_Char_Idx : Integer;
+      Chunk_Start    : Integer;
    begin
+      Used_Buffer := False;
+      Slice_First := 1;
+      Slice_Last  := 0;
+      Buf         := Null_Unbounded_String;
+
       if At_End (S) or else Current (S, Input) /= '"' then
          Set_Error (S, "Expected '""'");
-         return Null_Unbounded_String;
+         return;
       end if;
       Advance (S, Input);
 
+      First_Char_Idx := S.Idx;
+      Chunk_Start := S.Idx;
+
       while not At_End (S) loop
+         declare
+            I    : Integer := S.Idx;
+            Last : constant Integer := S.Last;
+            Col  : Positive := S.Column;
+         begin
+            while I <= Last loop
+               C := Input (I);
+               exit when C < ' ' or else C > '~'
+                 or else C = '"' or else C = '\';
+               I := I + 1;
+               Col := Col + 1;
+            end loop;
+            S.Idx := I;
+            S.Column := Col;
+         end;
+
+         if At_End (S) then
+            exit;
+         end if;
+
          C := Current (S, Input);
          if C = '"' then
+            if not Used_Buffer then
+               Slice_First := First_Char_Idx;
+               Slice_Last := S.Idx - 1;
+            elsif S.Idx > Chunk_Start then
+               Append (Buf, Input (Chunk_Start .. S.Idx - 1));
+            end if;
             Advance (S, Input);
-            return Result;
+            return;
          elsif Character'Pos (C) < 16#20# then
             Set_Error (S, "Unescaped control character in string");
-            return Null_Unbounded_String;
+            return;
          elsif Character'Pos (C) >= 16#80# then
             declare
                B1 : constant Natural := Character'Pos (C);
@@ -270,20 +324,18 @@ package body Ada_JSON.Parser is
                if B1 in 16#C2# .. 16#DF# then
                   if not Next_Byte (B2) or else not Is_Cont (B2) then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   Advance (S, Input);
-                  Append (Result, Character'Val (B1));
-                  Append (Result, Character'Val (B2));
                elsif B1 in 16#E0# .. 16#EF# then
                   if not Next_Byte (B2) then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   Advance (S, Input);
                   if not Next_Byte (B3) or else not Is_Cont (B3) then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   if (B1 = 16#E0# and then B2 not in 16#A0# .. 16#BF#)
                     or else (B1 = 16#ED# and then B2 not in 16#80# .. 16#9F#)
@@ -292,123 +344,120 @@ package body Ada_JSON.Parser is
                              and then not Is_Cont (B2))
                   then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   Advance (S, Input);
-                  Append (Result, Character'Val (B1));
-                  Append (Result, Character'Val (B2));
-                  Append (Result, Character'Val (B3));
                elsif B1 in 16#F0# .. 16#F4# then
                   if not Next_Byte (B2) then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   Advance (S, Input);
                   if not Next_Byte (B3) or else not Is_Cont (B3) then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   Advance (S, Input);
                   if not Next_Byte (B4) or else not Is_Cont (B4) then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   if (B1 = 16#F0# and then B2 not in 16#90# .. 16#BF#)
                     or else (B1 = 16#F4# and then B2 not in 16#80# .. 16#8F#)
                     or else (B1 in 16#F1# .. 16#F3# and then not Is_Cont (B2))
                   then
                      Set_Error (S, "Invalid UTF-8 sequence in string");
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   Advance (S, Input);
-                  Append (Result, Character'Val (B1));
-                  Append (Result, Character'Val (B2));
-                  Append (Result, Character'Val (B3));
-                  Append (Result, Character'Val (B4));
                else
                   Set_Error (S, "Invalid UTF-8 sequence in string");
-                  return Null_Unbounded_String;
+                  return;
                end if;
             end;
-         elsif C /= '\' then
-            Append (Result, C);
-            Advance (S, Input);
          else
-            Advance (S, Input);
+            if not Used_Buffer then
+               Used_Buffer := True;
+            end if;
+            if S.Idx > Chunk_Start then
+               Append (Buf, Input (Chunk_Start .. S.Idx - 1));
+            end if;
+
+            Advance (S, Input);  -- consume '\'
             if At_End (S) then
                Set_Error (S, "Unterminated escape sequence");
-               return Null_Unbounded_String;
+               return;
             end if;
             C := Current (S, Input);
             case C is
                when '"' =>
-                  Append (Result, '"');
+                  Append (Buf, '"');
                   Advance (S, Input);
                when '\' =>
-                  Append (Result, '\');
+                  Append (Buf, '\');
                   Advance (S, Input);
                when '/' =>
-                  Append (Result, '/');
+                  Append (Buf, '/');
                   Advance (S, Input);
                when 'b' =>
-                  Append (Result, ASCII.BS);
+                  Append (Buf, ASCII.BS);
                   Advance (S, Input);
                when 'f' =>
-                  Append (Result, ASCII.FF);
+                  Append (Buf, ASCII.FF);
                   Advance (S, Input);
                when 'n' =>
-                  Append (Result, ASCII.LF);
+                  Append (Buf, ASCII.LF);
                   Advance (S, Input);
                when 'r' =>
-                  Append (Result, ASCII.CR);
+                  Append (Buf, ASCII.CR);
                   Advance (S, Input);
                when 't' =>
-                  Append (Result, ASCII.HT);
+                  Append (Buf, ASCII.HT);
                   Advance (S, Input);
                when 'u' =>
                   Advance (S, Input);
                   if not Parse_Hex4 (S, Input, CP) then
-                     return Null_Unbounded_String;
+                     return;
                   end if;
                   if CP in 16#D800# .. 16#DBFF# then
                      if At_End (S) or else Current (S, Input) /= '\' then
                         Set_Error (S, "Lone high surrogate in string");
-                        return Null_Unbounded_String;
+                        return;
                      end if;
                      Advance (S, Input);
                      if At_End (S) or else Current (S, Input) /= 'u' then
                         Set_Error (S, "Lone high surrogate in string");
-                        return Null_Unbounded_String;
+                        return;
                      end if;
                      Advance (S, Input);
                      if not Parse_Hex4 (S, Input, Low) then
-                        return Null_Unbounded_String;
+                        return;
                      end if;
                      if Low not in 16#DC00# .. 16#DFFF# then
                         Set_Error (S, "Invalid low surrogate in string");
-                        return Null_Unbounded_String;
+                        return;
                      end if;
                      CP :=
                        16#10000#
                        + Shift_Left (CP - 16#D800#, 10)
                        + (Low - 16#DC00#);
-                     Append_UTF8 (Result, CP);
+                     Append_UTF8 (Buf, CP);
                   elsif CP in 16#DC00# .. 16#DFFF# then
                      Set_Error (S, "Lone low surrogate in string");
-                     return Null_Unbounded_String;
+                     return;
                   else
-                     Append_UTF8 (Result, CP);
+                     Append_UTF8 (Buf, CP);
                   end if;
                when others =>
                   Set_Error (S, "Invalid escape sequence '\" & C & "'");
-                  return Null_Unbounded_String;
+                  return;
             end case;
+            Chunk_Start := S.Idx;
          end if;
       end loop;
 
       Set_Error (S, "Unterminated string literal");
-      return Null_Unbounded_String;
-   end Parse_String;
+   end Parse_String_Token;
 
    ------------------
    -- Parse_Number --
@@ -565,7 +614,7 @@ package body Ada_JSON.Parser is
      (S     : in out Parser_State;
       Input : String) return JSON_Value
    is
-      Arr  : JSON_Array := Empty_Array;
+      Res  : constant JSON_Value := Create (Empty_Array);
       Elem : JSON_Value;
    begin
       if S.Depth >= Max_Depth then
@@ -580,7 +629,7 @@ package body Ada_JSON.Parser is
       if not At_End (S) and then Current (S, Input) = ']' then
          Advance (S, Input);
          S.Depth := S.Depth - 1;
-         return Create (Arr);
+         return Res;
       end if;
 
       loop
@@ -596,7 +645,7 @@ package body Ada_JSON.Parser is
             S.Depth := S.Depth - 1;
             return JSON_Null;
          end if;
-         Append (Arr, Elem);
+         Res.Data.Arr_Value.Vals.Append (Elem);
 
          Skip_Whitespace (S, Input);
          if At_End (S) then
@@ -614,7 +663,7 @@ package body Ada_JSON.Parser is
          elsif Current (S, Input) = ']' then
             Advance (S, Input);
             S.Depth := S.Depth - 1;
-            return Create (Arr);
+            return Res;
          else
             Set_Error (S, "Expected ',' or ']' in array");
             S.Depth := S.Depth - 1;
@@ -631,9 +680,12 @@ package body Ada_JSON.Parser is
      (S     : in out Parser_State;
       Input : String) return JSON_Value
    is
-      Obj : constant JSON_Value := Create_Object;
-      Key : Unbounded_String;
-      Val : JSON_Value;
+      Obj         : constant JSON_Value := Create_Object;
+      Used_Buffer : Boolean;
+      Slice_First : Positive;
+      Slice_Last  : Natural;
+      Key_Buf     : Unbounded_String;
+      Val         : JSON_Value;
    begin
       if S.Depth >= Max_Depth then
          Set_Error (S, "Maximum nesting depth exceeded");
@@ -664,7 +716,8 @@ package body Ada_JSON.Parser is
             return JSON_Null;
          end if;
 
-         Key := Parse_String (S, Input);
+         Parse_String_Token
+           (S, Input, Used_Buffer, Slice_First, Slice_Last, Key_Buf);
          if S.Has_Error then
             S.Depth := S.Depth - 1;
             return JSON_Null;
@@ -690,7 +743,16 @@ package body Ada_JSON.Parser is
             S.Depth := S.Depth - 1;
             return JSON_Null;
          end if;
-         Obj.Set_Field (To_String (Key), Val);
+
+         if not Used_Buffer then
+            if Slice_First > Slice_Last then
+               Obj.Set_Field ("", Val);
+            else
+               Obj.Set_Field (Input (Slice_First .. Slice_Last), Val);
+            end if;
+         else
+            Obj.Set_Field (To_String (Key_Buf), Val);
+         end if;
 
          Skip_Whitespace (S, Input);
          if At_End (S) then
@@ -740,12 +802,25 @@ package body Ada_JSON.Parser is
             return Parse_Array (S, Input);
          when '"' =>
             declare
-               Str : constant Unbounded_String := Parse_String (S, Input);
+               Used_Buffer : Boolean;
+               Slice_First : Positive;
+               Slice_Last  : Natural;
+               Str_Buf     : Unbounded_String;
             begin
+               Parse_String_Token
+                 (S, Input, Used_Buffer, Slice_First, Slice_Last, Str_Buf);
                if S.Has_Error then
                   return JSON_Null;
                end if;
-               return Create (Str);
+               if not Used_Buffer then
+                  if Slice_First > Slice_Last then
+                     return Create (UTF8_String'(""));
+                  else
+                     return Create (Input (Slice_First .. Slice_Last));
+                  end if;
+               else
+                  return Create (Str_Buf);
+               end if;
             end;
          when 't' =>
             return Parse_Literal (S, Input, "true", Create (True));

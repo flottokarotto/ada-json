@@ -13,6 +13,8 @@ package body Ada_JSON is
    use Ada.Strings.Unbounded;
    use type Int_64;
 
+   Index_Threshold : constant := 16;
+
    procedure Free is new Ada.Unchecked_Deallocation
      (Object => JSON_Value_Record,
       Name   => JSON_Value_Access);
@@ -57,13 +59,24 @@ package body Ada_JSON is
      (Data : JSON_Value_Access;
       Key  : UTF8_String) return Natural
    is
-      Cur : constant Field_Index_Maps.Cursor :=
-        Data.Obj_Index.Find (To_Unbounded_String (Key));
    begin
-      if Field_Index_Maps.Has_Element (Cur) then
-         return Field_Index_Maps.Element (Cur);
+      if not Data.Obj_Index.Is_Empty then
+         declare
+            Cur : constant Field_Index_Maps.Cursor := Data.Obj_Index.Find (Key);
+         begin
+            if Field_Index_Maps.Has_Element (Cur) then
+               return Field_Index_Maps.Element (Cur);
+            end if;
+            return 0;
+         end;
+      else
+         for I in 1 .. Natural (Data.Obj_Value.Length) loop
+            if Data.Obj_Value.Constant_Reference (I).Key = Key then
+               return I;
+            end if;
+         end loop;
+         return 0;
       end if;
-      return 0;
    end Find_Field_Index;
 
    --------------------------
@@ -112,17 +125,16 @@ package body Ada_JSON is
             if Left.Data.Obj_Value.Length /= Right.Data.Obj_Value.Length then
                return False;
             end if;
-            for I in 1 .. Natural (Left.Data.Obj_Value.Length) loop
+            for F of Left.Data.Obj_Value loop
                declare
-                  F   : constant Object_Field :=
-                    Left.Data.Obj_Value.Element (I);
                   Idx : constant Natural :=
                     Find_Field_Index (Right.Data, To_String (F.Key));
                begin
                   if Idx = 0 then
                      return False;
                   end if;
-                  if F.Val /= Right.Data.Obj_Value.Element (Idx).Val then
+                  if F.Val /= Right.Data.Obj_Value.Constant_Reference (Idx).Val
+                  then
                      return False;
                   end if;
                end;
@@ -206,24 +218,22 @@ package body Ada_JSON is
             return Create (Val.Data.Str_Value);
          when JSON_Array_Type =>
             declare
-               Arr : JSON_Array := Empty_Array;
+               Res : constant JSON_Value := Create (Empty_Array);
             begin
-               for I in 1 .. Length (Val.Data.Arr_Value) loop
-                  Append (Arr, Clone (Get (Val.Data.Arr_Value, I)));
+               Res.Data.Arr_Value.Vals.Reserve_Capacity
+                 (Val.Data.Arr_Value.Vals.Length);
+               for Elem of Val.Data.Arr_Value.Vals loop
+                  Res.Data.Arr_Value.Vals.Append (Clone (Elem));
                end loop;
-               return Create (Arr);
+               return Res;
             end;
          when JSON_Object_Type =>
             declare
                Obj : constant JSON_Value := Create_Object;
             begin
-               for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
-                  declare
-                     F : constant Object_Field :=
-                       Val.Data.Obj_Value.Element (I);
-                  begin
-                     Obj.Set_Field (To_String (F.Key), Clone (F.Val));
-                  end;
+               Obj.Data.Obj_Value.Reserve_Capacity (Val.Data.Obj_Value.Length);
+               for F of Val.Data.Obj_Value loop
+                  Obj.Set_Field (To_String (F.Key), Clone (F.Val));
                end loop;
                return Obj;
             end;
@@ -418,79 +428,106 @@ package body Ada_JSON is
       if Idx = 0 then
          return JSON_Null;
       end if;
-      return Val.Data.Obj_Value.Element (Idx).Val;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Boolean
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Integer
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Long_Long_Integer
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Int_64
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get_Int_64;
+      if Idx = 0 then
+         return JSON_Null.Get_Int_64;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get_Int_64;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Float
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return Long_Float
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get_Long_Float;
+      if Idx = 0 then
+         return JSON_Null.Get_Long_Float;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get_Long_Float;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return UTF8_String
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return UTF8_Unbounded_String
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    function Get
      (Val : JSON_Value; Field : UTF8_String) return JSON_Array
    is
-      Item : constant JSON_Value := Get (Val, Field);
+      Idx : constant Natural := Find_Field_Index (Val.Data, Field);
    begin
-      return Item.Get;
+      if Idx = 0 then
+         return JSON_Null.Get;
+      end if;
+      return Val.Data.Obj_Value.Constant_Reference (Idx).Val.Get;
    end Get;
 
    ---------------
@@ -510,8 +547,21 @@ package body Ada_JSON is
    begin
       if Idx = 0 then
          Val.Data.Obj_Value.Append (Entry_Item);
-         Val.Data.Obj_Index.Insert
-           (Entry_Item.Key, Natural (Val.Data.Obj_Value.Length));
+         declare
+            New_Idx : constant Positive :=
+              Natural (Val.Data.Obj_Value.Length);
+         begin
+            if not Val.Data.Obj_Index.Is_Empty then
+               Val.Data.Obj_Index.Insert (Field_Name, New_Idx);
+            elsif New_Idx > Index_Threshold then
+               Val.Data.Obj_Index.Reserve_Capacity (64);
+               for I in 1 .. New_Idx loop
+                  Val.Data.Obj_Index.Insert
+                    (To_String (Val.Data.Obj_Value.Constant_Reference (I).Key),
+                     I);
+               end loop;
+            end if;
+         end;
       else
          Val.Data.Obj_Value.Replace_Element (Idx, Entry_Item);
       end if;
@@ -642,11 +692,14 @@ package body Ada_JSON is
       Idx : constant Natural := Find_Field_Index (Val.Data, Field_Name);
    begin
       if Idx /= 0 then
-         Val.Data.Obj_Index.Delete (Val.Data.Obj_Value.Element (Idx).Key);
          Val.Data.Obj_Value.Delete (Idx);
-         for I in Idx .. Natural (Val.Data.Obj_Value.Length) loop
-            Val.Data.Obj_Index.Replace (Val.Data.Obj_Value.Element (I).Key, I);
-         end loop;
+         if not Val.Data.Obj_Index.Is_Empty then
+            Val.Data.Obj_Index.Delete (Field_Name);
+            for I in Idx .. Natural (Val.Data.Obj_Value.Length) loop
+               Val.Data.Obj_Index.Replace
+                 (To_String (Val.Data.Obj_Value.Constant_Reference (I).Key), I);
+            end loop;
+         end if;
       end if;
    end Unset_Field;
 
@@ -873,10 +926,13 @@ package body Ada_JSON is
         ("<" => Compare_Fields);
    begin
       Field_Sorter.Sort (Val.Data.Obj_Value);
-      Val.Data.Obj_Index.Clear;
-      for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
-         Val.Data.Obj_Index.Insert (Val.Data.Obj_Value.Element (I).Key, I);
-      end loop;
+      if not Val.Data.Obj_Index.Is_Empty then
+         Val.Data.Obj_Index.Clear;
+         for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
+            Val.Data.Obj_Index.Insert
+              (To_String (Val.Data.Obj_Value.Constant_Reference (I).Key), I);
+         end loop;
+      end if;
    end Sort_Fields;
 
    ----------

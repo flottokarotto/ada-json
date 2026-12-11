@@ -695,6 +695,68 @@ procedure Test_Ada_JSON is
               "Large object serialize and round-trip equality");
    end Test_Large_Object;
 
+   procedure Test_Lazy_Index_And_Escaped_Keys is
+      Obj : constant JSON_Value := Create_Object;
+
+      function Key_Name (I : Positive) return String is
+      begin
+         return "f_" & Ada.Strings.Fixed.Trim (Positive'Image (I), Ada.Strings.Left);
+      end Key_Name;
+
+      Ae  : constant String := Character'Val (16#C3#) & Character'Val (16#A4#);
+      Raw : constant String :=
+        "{""plain"":""hello" & Ae & """,""esc\nkey"":""a\tb\\c"",""" & Ae
+        & "\u20AC"":123,""empty"":""""}";
+      Eur : constant String :=
+        Character'Val (16#E2#) & Character'Val (16#82#) & Character'Val (16#AC#);
+      R   : constant Read_Result := Read (Raw);
+      R2  : Read_Result;
+   begin
+      --  Below Index_Threshold (1..16)
+      for I in 1 .. 16 loop
+         Obj.Set_Field (Key_Name (I), Int_64 (I));
+      end loop;
+      Obj.Set_Field ("f_8", Int_64'(88));
+      Obj.Sort_Fields;
+      Assert (Int_64'(Obj.Get ("f_1")) = 1
+              and then Int_64'(Obj.Get ("f_8")) = 88
+              and then Int_64'(Obj.Get ("f_16")) = 16,
+              "Lookups and Sort_Fields below lazy index threshold");
+
+      --  Cross Index_Threshold (17..20)
+      for I in 17 .. 20 loop
+         Obj.Set_Field (Key_Name (I), Int_64 (I));
+      end loop;
+      Obj.Set_Field ("f_2", Int_64'(22));
+      Assert (Int_64'(Obj.Get ("f_2")) = 22
+              and then Int_64'(Obj.Get ("f_17")) = 17
+              and then Int_64'(Obj.Get ("f_20")) = 20,
+              "Lookups and overwrites after crossing lazy index threshold");
+
+      Obj.Unset_Field ("f_10");
+      Assert (not Obj.Has_Field ("f_10") and then Obj.Length = 19,
+              "Unset_Field after crossing lazy index threshold");
+      Obj.Sort_Fields;
+      Assert (Int_64'(Obj.Get ("f_17")) = 17 and then Int_64'(Obj.Get ("f_20")) = 20,
+              "Lookups after Sort_Fields with active hash index");
+
+      --  Escaped & unescaped keys and UTF-8 fast-slice vs buffered paths
+      Assert (R.Success, "Parse mixed escaped/unescaped/UTF-8 object");
+      Assert (UTF8_String'(R.Value.Get ("plain")) = "hello" & Ae,
+              "Fast-slice UTF-8 value");
+      Assert (UTF8_String'(R.Value.Get ("esc" & ASCII.LF & "key")) =
+              "a" & ASCII.HT & "b\c",
+              "Buffered escaped key and value");
+      Assert (Int_64'(R.Value.Get (Ae & Eur)) = 123,
+              "Mixed raw UTF-8 + \\uXXXX escaped key");
+      Assert (UTF8_String'(R.Value.Get ("empty")) = "",
+              "Fast-slice empty string value");
+
+      R2 := Read (UTF8_String'(Write (R.Value)));
+      Assert (R2.Success and then R2.Value = R.Value,
+              "Round-trip mixed escaped/UTF-8 object");
+   end Test_Lazy_Index_And_Escaped_Keys;
+
 begin
    Test_Primitives;
    Test_Int_64_Edge_Cases;
@@ -708,6 +770,7 @@ begin
    Test_UTF8_Validation;
    Test_RFC8259_Suite;
    Test_Large_Object;
+   Test_Lazy_Index_And_Escaped_Keys;
 
    Ada.Text_IO.Put_Line
      ("All" & Natural'Image (Passed) & " /" & Natural'Image (Total_Tests)
