@@ -10,18 +10,46 @@ A standalone Ada 2012 JSON library (`Ada_JSON`) modeled after the `GNATCOLL.JSON
   - Exact storage, parsing (`-9223372036854775808` .. `9223372036854775807`), and serialization without double-precision rounding.
   - Dedicated `Create (Int_64)`, `Get (JSON_Value) return Int_64`, `Get_Int_64`, `Get (JSON_Value, Field) return Int_64`, and `Set_Field (JSON_Value, Field_Name, Int_64)`.
   - Numbers outside `Int_64'Range` fall back cleanly to `JSON_Float_Type` (`Long_Float`).
-- **RFC 8259 Parser & Serializer**:
+- **RFC 8259 & UTF-8 compliance**:
   - Strict whitespace, number, and string validation with 1-based `Line` / `Column` error reporting (`Read_Result` / `Parsing_Error` / `Format_Parsing_Error` or `Invalid_JSON_Stream`).
-  - UTF-8 BOM handling, `\uXXXX` BMP escapes, and UTF-16 surrogate pair decoding to UTF-8.
-  - Compact (`Compact => True`) and 2-space pretty-printed (`Compact => False`) output.
+  - Optional UTF-8 BOM handling, RFC 3629 UTF-8 sequence validation, `\uXXXX` BMP escapes, and UTF-16 surrogate pair decoding to UTF-8.
+  - Compact (`Compact => True`) and 2-space pretty-printed (`Compact => False`) output; invalid floats (`NaN`, `Inf`) raise `Constraint_Error`.
+- **O(1) object field lookup**: Object fields preserve insertion order while supporting hash-indexed field lookups and updates.
 
 ## Building & Testing
 
+### GPRbuild Profiles
+
+`ada_json.gpr` supports two scenario variables:
+
+- `ADA_JSON_BUILD_MODE`: `release` (default), `debug`, or `validation` (`-gnatwe` treats warnings as errors)
+- `ADA_JSON_LIBRARY_TYPE`: `static` (default), `static-pic`, or `relocatable`
+
 ```bash
+# Build library (default: release, static)
 gprbuild -p -P ada_json.gpr
-gprbuild -p -P tests/ada_json_tests.gpr
+
+# Build relocatable shared library
+gprbuild -p -P ada_json.gpr -XADA_JSON_BUILD_MODE=release -XADA_JSON_LIBRARY_TYPE=relocatable
+
+# Build & run tests (validation mode)
+gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=validation
 ./bin/test_ada_json
+
+# Memory-leak check with Valgrind (debug mode)
+gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=debug
+valgrind --leak-check=full --error-exitcode=1 ./bin/test_ada_json
 ```
+
+### Alire
+
+An `alire.toml` manifest is included (`alr show`, `alr build`), with GPR externals `ADA_JSON_BUILD_MODE` and `ADA_JSON_LIBRARY_TYPE`.
+
+## Semantics & Limitations
+
+- **Reference semantics & concurrency**: `JSON_Value` uses non-atomic reference counting; assigning a `JSON_Value` shares the underlying node (use `Clone` for a deep copy). Do not share mutable `JSON_Value` handles concurrently across Ada tasks without external synchronization.
+- **No cycle detection**: Creating reference cycles (e.g. `Obj.Set_Field ("self", Obj)`) is not detected and will leak memory.
+- **Nesting depth**: The parser enforces a maximum nesting depth of 512 levels.
 
 ## Usage Example
 
