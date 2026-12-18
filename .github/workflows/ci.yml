@@ -36,3 +36,17 @@ jobs:
           alr exec -- gprbuild -p -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=release
           ./bin/test_ada_json
           alr exec -- gprbuild -p -P ada_json.gpr -XADA_JSON_BUILD_MODE=release -XADA_JSON_LIBRARY_TYPE=relocatable
+
+      - name: Run AdaLang Analyzer (static analysis)
+        env:
+          ADALANG_VERSION: 1.20.1
+          ADALANG_SHA256: d944cfbefa9bad86066cbd804a1904713e5cb9555dcb671b3e9f9283ddaf708f
+        run: |
+          ARCHIVE="adalang_analyzer-${ADALANG_VERSION}-linux-x86_64.tar.gz"
+          curl -fsSL -o "/tmp/${ARCHIVE}" \
+            "https://github.com/mmartign/AdaLang_Analyzer/releases/download/v${ADALANG_VERSION}/${ARCHIVE}"
+          echo "${ADALANG_SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "/tmp/${ARCHIVE}" -C /tmp
+          ANALYZER="/tmp/adalang_analyzer-${ADALANG_VERSION}-linux-x86_64/bin/adalang_analyzer"
+          alr exec -- "${ANALYZER}" -P ada_json.gpr -XADA_JSON_BUILD_MODE=validation
+          alr exec -- "${ANALYZER}" -P tests/ada_json_tests.gpr -XADA_JSON_BUILD_MODE=validation

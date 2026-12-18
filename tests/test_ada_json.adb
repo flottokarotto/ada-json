@@ -49,7 +49,7 @@ procedure Test_Ada_JSON is
       Assert (V_Null.Length = 0, "Null Length");
 
       Assert (V_Bool.Kind = JSON_Boolean_Type, "Bool kind");
-      Assert (Boolean'(V_Bool.Get) = True, "Bool Get");
+      Assert (Boolean'(V_Bool.Get), "Bool Get");
 
       Assert (V_Int.Kind = JSON_Int_Type, "Integer kind");
       Assert (Integer'(V_Int.Get) = 42, "Integer Get");
@@ -89,6 +89,7 @@ procedure Test_Ada_JSON is
       V_N53   : constant JSON_Value := Create (Int_64'(-(2**53) - 1));
       Raised  : Boolean := False;
       Dummy   : Integer;
+      pragma Unreferenced (Dummy);
       R_Min   : Read_Result;
       R_Max   : Read_Result;
       R_OverP : Read_Result;
@@ -103,7 +104,6 @@ procedure Test_Ada_JSON is
 
       begin
          Dummy := V_Max.Get;
-         Assert (Dummy = 0 and then False, "Should have raised Constraint_Error");
       exception
          when Constraint_Error =>
             Raised := True;
@@ -202,7 +202,7 @@ procedure Test_Ada_JSON is
       Assert (not Obj.Has_Field ("empty_a"), "Set_Field_If_Not_Empty arr skip");
       Assert (Obj.Has_Field ("nonempty_s"), "Set_Field_If_Not_Empty str set");
 
-      Assert (Boolean'(Obj.Get ("flag")) = True, "Obj Get bool");
+      Assert (Boolean'(Obj.Get ("flag")), "Obj Get bool");
       Assert (Integer'(Obj.Get ("small")) = 7, "Obj Get int");
       Assert (Long_Long_Integer'(Obj.Get ("lli")) = 99, "Obj Get lli");
       Assert (Int_64'(Obj.Get ("big")) = 1_000_000_000_000, "Obj Get Int_64");
@@ -217,7 +217,7 @@ procedure Test_Ada_JSON is
 
       --  Overwrite existing field preserves insertion order
       Obj.Set_Field ("flag", False);
-      Assert (Boolean'(Obj.Get ("flag")) = False, "Obj overwrite field");
+      Assert (not Boolean'(Obj.Get ("flag")), "Obj overwrite field");
       Obj.Map_JSON_Object (Collect_Key'Access);
       Assert
         (To_String (Keys_Seen) =
@@ -363,8 +363,8 @@ procedure Test_Ada_JSON is
       V := Res.Value;
       Assert (V.Get ("null") = JSON_Null, "Parsed null");
       Assert
-        (Boolean'(Get (JSON_Array'(V.Get ("bools")), 1).Get) = True
-         and then Boolean'(Get (JSON_Array'(V.Get ("bools")), 2).Get) = False,
+        (Boolean'(Get (JSON_Array'(V.Get ("bools")), 1).Get)
+         and then not Boolean'(Get (JSON_Array'(V.Get ("bools")), 2).Get),
          "Parsed bool array");
       Assert (V.Get ("i64_max").Get_Int_64 = Int_64'Last, "Parsed Int_64'Last");
       Assert (V.Get ("i64_min").Get_Int_64 = Int_64'First, "Parsed Int_64'First");
@@ -517,9 +517,9 @@ procedure Test_Ada_JSON is
                F : constant Long_Float := To_Long_Float (Bits);
                V : constant JSON_Value := Create (F);
                S : constant String := Write (V);
+               pragma Unreferenced (S);
             begin
-               Assert (S'Length = 0 and then False,
-                       "Expected Constraint_Error for " & Desc);
+               null;
             end;
          exception
             when Constraint_Error =>
@@ -764,6 +764,7 @@ procedure Test_Ada_JSON is
       procedure Expect_Utility_Error (Call_Kind : Positive; Input : String; Desc : String) is
          Raised : Boolean := False;
          Dummy  : Unbounded_String;
+         pragma Unreferenced (Dummy);
       begin
          begin
             if Call_Kind = 1 then
@@ -771,8 +772,6 @@ procedure Test_Ada_JSON is
             else
                Dummy := Un_Escape_String (Input);
             end if;
-            Assert (Length (Dummy) = 0 and then False,
-                    "Expected Invalid_JSON_Stream for " & Desc);
          exception
             when Invalid_JSON_Stream =>
                Raised := True;
@@ -793,6 +792,7 @@ procedure Test_Ada_JSON is
       Wrapped  : constant String := "prefix ""a\nb"" suffix";
       Slice_Raised : Boolean := False;
       Dummy_U  : Unbounded_String;
+      pragma Unreferenced (Dummy_U);
    begin
       --  Escape_String
       Assert (UTF8_String'(Escape_String ("")) = """""",
@@ -861,8 +861,6 @@ procedure Test_Ada_JSON is
 
       begin
          Dummy_U := Un_Escape_String (Wrapped, 10, 5);
-         Assert (Length (Dummy_U) = 0 and then False,
-                 "Expected Invalid_JSON_Stream for reversed slice");
       exception
          when Invalid_JSON_Stream =>
             Slice_Raised := True;
