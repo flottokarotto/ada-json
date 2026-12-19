@@ -29,13 +29,13 @@ All `Parse` benchmarks include freeing the parsed DOM inside the timed loop to m
 
 | Benchmark | `Ada_JSON 0.2.0` | `GNATCOLL.JSON 26.0.0` | `cJSON v1.7.19` | `nlohmann/json v3.12.0` | `yyjson 0.13.0` | `simdjson v5.4.1` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **A_Parse** (673 KB) | 36.32 ms (18 MB/s) | 35.02 ms (18 MB/s) | 36.09 ms (18 MB/s) | 18.56 ms (35 MB/s) | 1.31 ms (490 MB/s) | 0.71 ms (902 MB/s) |
-| **A_Lookup** (20k accesses) | 4.80 ms (134 MB/s) | 3.52 ms (182 MB/s) | 36.72 ms (17 MB/s) | 0.81 ms (793 MB/s) | 0.14 ms (4460 MB/s) | 0.17 ms (3718 MB/s) |
-| **A_Write** (673 KB) | 7.05 ms (91 MB/s) | 8.94 ms (72 MB/s) | 11.98 ms (54 MB/s) | 3.65 ms (176 MB/s) | 0.66 ms (967 MB/s) | n/a |
-| **B_Parse** (35 KB, 2k keys) | 1.43 ms (24 MB/s) | 1.27 ms (26 MB/s) | 0.34 ms (99 MB/s) | 0.96 ms (35 MB/s) | 0.02 ms (1541 MB/s) | 0.04 ms (796 MB/s) |
-| **B_Lookup10k** (10k in 2k) | 1.63 ms | 2.29 ms | 38.02 ms | 1.29 ms | 28.07 ms | 31.85 ms |
-| **B_Write** (35 KB) | 0.24 ms (138 MB/s) | 0.32 ms (105 MB/s) | 0.19 ms (178 MB/s) | 0.18 ms (184 MB/s) | 0.02 ms (1761 MB/s) | n/a |
-| **C_Parse** (981 KB strings) | 3.20 ms (292 MB/s) | 12.00 ms (78 MB/s) | 1.69 ms (553 MB/s) | 7.06 ms (133 MB/s) | 0.53 ms (1752 MB/s) | 0.18 ms (5065 MB/s) |
-| **C_Write** (981 KB strings) | 2.32 ms (404 MB/s) | 6.13 ms (153 MB/s) | 1.27 ms (739 MB/s) | 3.23 ms (290 MB/s) | 0.31 ms (3061 MB/s) | n/a |
+| **A_Parse** (673 KB) | 23.59 ms (27 MB/s) | 33.42 ms (19 MB/s) | 35.39 ms (18 MB/s) | 20.11 ms (32 MB/s) | 1.23 ms (524 MB/s) | 0.87 ms (741 MB/s) |
+| **A_Lookup** (20k accesses) | 2.67 ms (240 MB/s) | 2.80 ms (229 MB/s) | 36.42 ms (18 MB/s) | 1.13 ms (570 MB/s) | 0.15 ms (4172 MB/s) | 0.15 ms (4299 MB/s) |
+| **A_Write** (673 KB) | 5.21 ms (123 MB/s) | 8.64 ms (74 MB/s) | 12.65 ms (51 MB/s) | 3.52 ms (182 MB/s) | 0.63 ms (1016 MB/s) | n/a |
+| **B_Parse** (35 KB, 2k keys) | 1.26 ms (27 MB/s) | 1.31 ms (26 MB/s) | 0.34 ms (99 MB/s) | 0.95 ms (35 MB/s) | 0.02 ms (1587 MB/s) | 0.03 ms (1017 MB/s) |
+| **B_Lookup10k** (10k in 2k) | 1.45 ms | 2.09 ms | 38.91 ms | 1.41 ms | 25.56 ms | 39.01 ms |
+| **B_Write** (35 KB) | 0.13 ms (266 MB/s) | 0.32 ms (106 MB/s) | 0.20 ms (172 MB/s) | 0.22 ms (156 MB/s) | 0.02 ms (1418 MB/s) | n/a |
+| **C_Parse** (981 KB strings) | 2.88 ms (325 MB/s) | 11.25 ms (83 MB/s) | 2.11 ms (443 MB/s) | 6.42 ms (146 MB/s) | 0.51 ms (1820 MB/s) | 0.19 ms (5024 MB/s) |
+| **C_Write** (981 KB strings) | 2.00 ms (468 MB/s) | 5.60 ms (167 MB/s) | 1.67 ms (561 MB/s) | 4.62 ms (203 MB/s) | 0.40 ms (2350 MB/s) | n/a |
 
 > `B_Lookup10k` runs 50 iterations for `Ada_JSON`, `GNATCOLL.JSON`, and `nlohmann/json` (checksum `Sum=9007199258101850000`) and 5 iterations for `cJSON`, `yyjson`, and `simdjson` (checksum `Sum=9007199254950275000`), as the latter perform linear key scans.

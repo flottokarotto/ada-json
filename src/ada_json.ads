@@ -427,9 +427,15 @@ private
    Empty_Array : constant JSON_Array :=
      (Vals => Val_Vectors.Empty_Vector);
 
+   Key_Inline_Max : constant := 24;
+   Str_Inline_Max : constant := 32;
+
    type Object_Field is record
-      Key : UTF8_Unbounded_String;
-      Val : JSON_Value;
+      Key_Len    : Natural := 0;
+      Key_Inline : String (1 .. Key_Inline_Max) := (others => ' ');
+      Key_Long   : UTF8_Unbounded_String :=
+        Ada.Strings.Unbounded.Null_Unbounded_String;
+      Val        : JSON_Value;
    end record;
 
    package Field_Vectors is new Ada.Containers.Vectors
@@ -454,7 +460,9 @@ private
          when JSON_Float_Type =>
             Flt_Value : Long_Float := 0.0;
          when JSON_String_Type =>
-            Str_Value : UTF8_Unbounded_String :=
+            Str_Len    : Natural := 0;
+            Str_Inline : String (1 .. Str_Inline_Max) := (others => ' ');
+            Str_Long   : UTF8_Unbounded_String :=
               Ada.Strings.Unbounded.Null_Unbounded_String;
          when JSON_Array_Type =>
             Arr_Value : JSON_Array := Empty_Array;

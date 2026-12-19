@@ -1066,6 +1066,93 @@ procedure Test_Ada_JSON is
               "Gen_Map_JSON_Object safely iterates snapshot across Unset/Set");
    end Test_Hardening_Fixes;
 
+   procedure Test_SSO_Singletons_And_Fast_Paths is
+      Obj    : constant JSON_Value := Create_Object;
+      Cloned : JSON_Value;
+      RT     : Read_Result;
+      Keys   : constant array (1 .. 5) of Natural := (0, 23, 24, 25, 40);
+      Vals   : constant array (1 .. 5) of Natural := (0, 31, 32, 33, 100);
+      T1     : constant JSON_Value := Create (True);
+      T2     : constant JSON_Value := Create (True);
+      F1     : constant JSON_Value := Create (False);
+      F2     : constant JSON_Value := Create (False);
+
+      function Repeat (N : Natural; C : Character) return String is
+         S : constant String (1 .. N) := (others => C);
+      begin
+         return S;
+      end Repeat;
+
+      procedure Check_Float (Src : String; Expected : Long_Float; Tol : Long_Float; Desc : String) is
+         R : constant Read_Result := Read (Src);
+      begin
+         Assert (R.Success and then R.Value.Kind = JSON_Float_Type
+                 and then abs (R.Value.Get_Long_Float - Expected) <= Tol,
+                 Desc);
+      end Check_Float;
+
+      Big_Obj : constant JSON_Value := Create_Object;
+      Big_Str : constant String := Repeat (5000, 'z');
+      Big_RT  : Read_Result;
+   begin
+      --  SSO boundary lengths for keys (0, 23, 24, 25, 40) and values (0, 31, 32, 33, 100)
+      for I in Keys'Range loop
+         Obj.Set_Field
+           (Repeat (Keys (I), 'k'),
+            UTF8_String'(Repeat (Vals (I), 'v')));
+      end loop;
+      Assert (Obj.Length = 5, "SSO object holds all 5 boundary lengths");
+
+      for I in Keys'Range loop
+         Assert
+           (UTF8_String'(Obj.Get (Repeat (Keys (I), 'k'))) =
+            Repeat (Vals (I), 'v'),
+            "SSO lookup and value match for key len" & Natural'Image (Keys (I)));
+      end loop;
+
+      Cloned := Obj.Clone;
+      Assert (Cloned = Obj, "SSO Clone equals original");
+      Obj.Sort_Fields;
+      Assert (Cloned = Obj, "SSO Sort_Fields preserves equality");
+      Obj.Unset_Field (Repeat (24, 'k'));
+      Obj.Unset_Field (Repeat (25, 'k'));
+      Assert (Obj.Length = 3 and then Cloned.Length = 5,
+              "SSO Unset_Field isolates clone");
+
+      RT := Read (UTF8_String'(Write (Cloned)));
+      Assert (RT.Success and then RT.Value = Cloned,
+              "SSO serialize and round-trip");
+
+      --  Boolean singletons
+      Assert (T1 = T2 and then F1 = F2 and then T1 /= F1,
+              "Boolean singleton equality");
+      Assert (T1.Clone = T2 and then F1.Clone = F2,
+              "Boolean singleton Clone");
+      Assert (Boolean'(T1.Get) and then not Boolean'(F1.Get),
+              "Boolean singleton Get");
+
+      --  Fast float parser boundaries and fallback paths
+      Check_Float ("0.0", 0.0, 0.0, "Fast float 0.0");
+      Check_Float ("-0.0", 0.0, 0.0, "Fast float -0.0");
+      Check_Float ("123.456", 123.456, 1.0E-12, "Fast float 123.456");
+      Check_Float ("-0.000125", -0.000125, 1.0E-18, "Fast float -0.000125");
+      Check_Float ("1.23456789012345e+22", 1.23456789012345E+22, 1.0E+8,
+                   "Fast float exp +22");
+      Check_Float ("1.23456789012345e-22", 1.23456789012345E-22, 1.0E-36,
+                   "Fast float exp -22");
+      Check_Float ("1.234567890123456789", 1.234567890123456789, 1.0E-15,
+                   "Fallback float > 15 digits");
+      Check_Float ("1.0e+250", 1.0E+250, 1.0E+236,
+                   "Fallback float large exponent");
+
+      --  Out_Buffer heap spill (> 4096 bytes)
+      Big_Obj.Set_Field ("payload", UTF8_String'(Big_Str));
+      Big_Obj.Set_Field ("ok", True);
+      Big_RT := Read (UTF8_String'(Write (Big_Obj)));
+      Assert (Big_RT.Success and then Big_RT.Value = Big_Obj,
+              "Out_Buffer heap spill round-trip");
+   end Test_SSO_Singletons_And_Fast_Paths;
+
 begin
    Test_Primitives;
    Test_Int_64_Edge_Cases;
@@ -1082,6 +1169,7 @@ begin
    Test_Lazy_Index_And_Escaped_Keys;
    Test_Utility;
    Test_Hardening_Fixes;
+   Test_SSO_Singletons_And_Fast_Paths;
 
    Ada.Text_IO.Put_Line
      ("All" & Natural'Image (Passed) & " /" & Natural'Image (Total_Tests)

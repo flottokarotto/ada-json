@@ -36,13 +36,23 @@ package body Ada_JSON is
      (Root   : JSON_Value;
       Target : JSON_Value_Access) return Boolean;
 
+   True_Rec : aliased JSON_Value_Record :=
+     (Kind       => JSON_Boolean_Type,
+      Ref_Count  => 0,
+      Bool_Value => True);
+
+   False_Rec : aliased JSON_Value_Record :=
+     (Kind       => JSON_Boolean_Type,
+      Ref_Count  => 0,
+      Bool_Value => False);
+
    ------------
    -- Adjust --
    ------------
 
    overriding procedure Adjust (Object : in out JSON_Value) is
    begin
-      if Object.Data /= null then
+      if Object.Data /= null and then Object.Data.Ref_Count > 0 then
          Object.Data.Ref_Count := Object.Data.Ref_Count + 1;
       end if;
    end Adjust;
@@ -55,7 +65,7 @@ package body Ada_JSON is
       Ptr : JSON_Value_Access := Object.Data;
    begin
       Object.Data := null;
-      if Ptr /= null then
+      if Ptr /= null and then Ptr.Ref_Count > 0 then
          if Ptr.Ref_Count > 1 then
             Ptr.Ref_Count := Ptr.Ref_Count - 1;
          else
@@ -266,7 +276,14 @@ package body Ada_JSON is
          when JSON_Float_Type =>
             return Left.Data.Flt_Value = Right.Data.Flt_Value;
          when JSON_String_Type =>
-            return Left.Data.Str_Value = Right.Data.Str_Value;
+            if Left.Data.Str_Len /= Right.Data.Str_Len then
+               return False;
+            elsif Left.Data.Str_Len <= Str_Inline_Max then
+               return Left.Data.Str_Inline (1 .. Left.Data.Str_Len) =
+                 Right.Data.Str_Inline (1 .. Right.Data.Str_Len);
+            else
+               return Left.Data.Str_Long = Right.Data.Str_Long;
+            end if;
          when JSON_Array_Type =>
             return Left.Data.Arr_Value = Right.Data.Arr_Value;
          when JSON_Object_Type =>
@@ -277,7 +294,7 @@ package body Ada_JSON is
                declare
                   Idx : constant Natural :=
                     Ada_JSON.Internal.Find_Field_Index
-                      (Right.Data, To_String (F.Key));
+                      (Right.Data, Ada_JSON.Internal.Field_Key_String (F));
                begin
                   if Idx = 0 then
                      return False;
@@ -364,7 +381,9 @@ package body Ada_JSON is
          when JSON_Float_Type =>
             return Create (Val.Data.Flt_Value);
          when JSON_String_Type =>
-            return Create (Val.Data.Str_Value);
+            return
+              Ada_JSON.Internal.Create_Trusted_String
+                (Ada_JSON.Internal.String_Slice (Val.Data));
          when JSON_Array_Type =>
             declare
                Res : constant JSON_Value := Create (Empty_Array);
@@ -382,7 +401,10 @@ package body Ada_JSON is
             begin
                Obj.Data.Obj_Value.Reserve_Capacity (Val.Data.Obj_Value.Length);
                for F of Val.Data.Obj_Value loop
-                  Obj.Set_Field (To_String (F.Key), Clone (F.Val));
+                  Ada_JSON.Internal.Set_Field_Trusted
+                    (Obj,
+                     Ada_JSON.Internal.Field_Key_String (F),
+                     Clone (F.Val));
                end loop;
                return Obj;
             end;
@@ -402,10 +424,7 @@ package body Ada_JSON is
    begin
       return
         (Ada.Finalization.Controlled with
-         Data => new JSON_Value_Record'
-           (Kind       => JSON_Boolean_Type,
-            Ref_Count  => 1,
-            Bool_Value => Val));
+         Data => (if Val then True_Rec'Access else False_Rec'Access));
    end Create;
 
    function Create (Val : Integer) return JSON_Value is
@@ -535,12 +554,12 @@ package body Ada_JSON is
 
    function Get (Val : JSON_Value) return UTF8_String is
    begin
-      return To_String (Val.Data.Str_Value);
+      return Ada_JSON.Internal.String_Slice (Val.Data);
    end Get;
 
    function Get (Val : JSON_Value) return UTF8_Unbounded_String is
    begin
-      return Val.Data.Str_Value;
+      return Ada_JSON.Internal.String_Unbounded (Val.Data);
    end Get;
 
    function Get (Val : JSON_Value) return JSON_Array is
@@ -833,7 +852,9 @@ package body Ada_JSON is
             Val.Data.Obj_Index.Delete (Field_Name);
             for I in Idx .. Natural (Val.Data.Obj_Value.Length) loop
                Val.Data.Obj_Index.Replace
-                 (To_String (Val.Data.Obj_Value.Constant_Reference (I).Key), I);
+                 (Ada_JSON.Internal.Field_Key_String
+                    (Val.Data.Obj_Value.Constant_Reference (I)),
+                  I);
             end loop;
          end if;
       end if;
@@ -1017,7 +1038,7 @@ package body Ada_JSON is
       Snapshot : constant Field_Vectors.Vector := Val.Data.Obj_Value;
    begin
       for F of Snapshot loop
-         CB (To_String (F.Key), F.Val);
+         CB (Ada_JSON.Internal.Field_Key_String (F), F.Val);
       end loop;
    end Map_JSON_Object;
 
@@ -1032,7 +1053,7 @@ package body Ada_JSON is
       Snapshot : constant Field_Vectors.Vector := Val.Data.Obj_Value;
    begin
       for F of Snapshot loop
-         CB (User_Object, To_String (F.Key), F.Val);
+         CB (User_Object, Ada_JSON.Internal.Field_Key_String (F), F.Val);
       end loop;
    end Gen_Map_JSON_Object;
 
@@ -1052,20 +1073,17 @@ package body Ada_JSON is
    -----------------
 
    procedure Sort_Fields (Val : JSON_Value) is
-      function Compare_Fields (Left, Right : Object_Field) return Boolean is
-      begin
-         return Left.Key < Right.Key;
-      end Compare_Fields;
-
       package Field_Sorter is new Field_Vectors.Generic_Sorting
-        ("<" => Compare_Fields);
+        ("<" => Ada_JSON.Internal.Field_Key_Less);
    begin
       Field_Sorter.Sort (Val.Data.Obj_Value);
       if not Val.Data.Obj_Index.Is_Empty then
          Val.Data.Obj_Index.Clear;
          for I in 1 .. Natural (Val.Data.Obj_Value.Length) loop
             Val.Data.Obj_Index.Insert
-              (To_String (Val.Data.Obj_Value.Constant_Reference (I).Key), I);
+              (Ada_JSON.Internal.Field_Key_String
+                 (Val.Data.Obj_Value.Constant_Reference (I)),
+               I);
          end loop;
       end if;
    end Sort_Fields;
@@ -1150,7 +1168,7 @@ package body Ada_JSON is
       Compact : Boolean := True) return UTF8_String
    is
    begin
-      return To_String (Ada_JSON.Serializer.Serialize (Item, Compact));
+      return Ada_JSON.Serializer.Serialize_String (Item, Compact);
    end Write;
 
    function Write

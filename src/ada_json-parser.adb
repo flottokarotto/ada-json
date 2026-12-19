@@ -573,6 +573,104 @@ package body Ada_JSON.Parser is
          end;
       end if;
 
+      if Is_Float then
+         declare
+            Pow10 : constant array (0 .. 22) of Long_Float :=
+              (0  => 1.0E0,  1  => 1.0E1,  2  => 1.0E2,  3  => 1.0E3,
+               4  => 1.0E4,  5  => 1.0E5,  6  => 1.0E6,  7  => 1.0E7,
+               8  => 1.0E8,  9  => 1.0E9,  10 => 1.0E10, 11 => 1.0E11,
+               12 => 1.0E12, 13 => 1.0E13, 14 => 1.0E14, 15 => 1.0E15,
+               16 => 1.0E16, 17 => 1.0E17, 18 => 1.0E18, 19 => 1.0E19,
+               20 => 1.0E20, 21 => 1.0E21, 22 => 1.0E22);
+            Pos       : Integer := (if Is_Neg then Start_Idx + 1 else Start_Idx);
+            Mant      : Interfaces.Unsigned_64 := 0;
+            Sig_Digs  : Natural := 0;
+            Frac_Digs : Integer := 0;
+            Exp_Val   : Integer := 0;
+            Exp_Neg   : Boolean := False;
+            Saw_Dot   : Boolean := False;
+            Fast_Ok   : Boolean := True;
+            C         : Character;
+            Dig       : Natural;
+         begin
+            while Pos <= End_Idx loop
+               C := Input (Pos);
+               if C in '0' .. '9' then
+                  Dig := Character'Pos (C) - Character'Pos ('0');
+                  if Sig_Digs = 0 and then Dig = 0 then
+                     if Saw_Dot then
+                        Frac_Digs := Frac_Digs + 1;
+                     end if;
+                  else
+                     Sig_Digs := Sig_Digs + 1;
+                     if Sig_Digs > 15 then
+                        Fast_Ok := False;
+                        exit;
+                     end if;
+                     Mant := Mant * 10 + Interfaces.Unsigned_64 (Dig);
+                     if Saw_Dot then
+                        Frac_Digs := Frac_Digs + 1;
+                     end if;
+                  end if;
+               elsif C = '.' then
+                  Saw_Dot := True;
+               elsif C = 'e' or else C = 'E' then
+                  Pos := Pos + 1;
+                  if Pos <= End_Idx then
+                     if Input (Pos) = '-' then
+                        Exp_Neg := True;
+                        Pos := Pos + 1;
+                     elsif Input (Pos) = '+' then
+                        Pos := Pos + 1;
+                     end if;
+                  end if;
+                  while Pos <= End_Idx loop
+                     Dig := Character'Pos (Input (Pos)) - Character'Pos ('0');
+                     if Exp_Val > 1000 then
+                        Fast_Ok := False;
+                        exit;
+                     end if;
+                     Exp_Val := Exp_Val * 10 + Dig;
+                     Pos := Pos + 1;
+                  end loop;
+                  exit;
+               end if;
+               Pos := Pos + 1;
+            end loop;
+
+            if Fast_Ok then
+               if Mant = 0 then
+                  declare
+                     F : Long_Float := 0.0;
+                  begin
+                     if Is_Neg then
+                        F := -F;
+                     end if;
+                     return Create (F);
+                  end;
+               else
+                  declare
+                     Signed_Exp : constant Integer :=
+                       (if Exp_Neg then -Exp_Val else Exp_Val) - Frac_Digs;
+                     F          : Long_Float;
+                  begin
+                     if Signed_Exp in -22 .. 22 then
+                        if Signed_Exp >= 0 then
+                           F := Long_Float (Mant) * Pow10 (Signed_Exp);
+                        else
+                           F := Long_Float (Mant) / Pow10 (-Signed_Exp);
+                        end if;
+                        if Is_Neg then
+                           F := -F;
+                        end if;
+                        return Create (F);
+                     end if;
+                  end;
+               end if;
+            end if;
+         end;
+      end if;
+
       declare
          F : Long_Float;
       begin
@@ -634,6 +732,7 @@ package body Ada_JSON.Parser is
          S.Depth := S.Depth - 1;
          return Res;
       end if;
+      Res.Data.Arr_Value.Vals.Reserve_Capacity (4);
 
       loop
          Skip_Whitespace (S, Input);
@@ -704,6 +803,7 @@ package body Ada_JSON.Parser is
          S.Depth := S.Depth - 1;
          return Obj;
       end if;
+      Obj.Data.Obj_Value.Reserve_Capacity (8);
 
       loop
          Skip_Whitespace (S, Input);
