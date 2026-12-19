@@ -1,0 +1,15 @@
+name = "ada_bench"
+description = "Benchmark comparing Ada_JSON and GNATCOLL.JSON"
+version = "0.1.0"
+authors = ["Florian Fischer"]
+maintainers = ["Florian Fischer <flottokarotto@gmail.com>"]
+maintainers-logins = ["flottokarotto"]
+licenses = "0BSD"
+executables = ["bench_ada_json", "bench_gnatcoll_json"]
+
+[[depends-on]]
+ada_json = "*"
+gnatcoll = "*"
+
+[[pins]]
+ada_json = { path = "../.." }

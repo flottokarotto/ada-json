@@ -2,6 +2,14 @@ obj/
 lib/
 bin/
 alire/
+config/
+benchmarks/data/
+benchmarks/third_party/
+benchmarks/c_bin/
+benchmarks/ada_bench/alire/
+benchmarks/ada_bench/config/
+benchmarks/ada_bench/obj/
+benchmarks/ada_bench/bin/
 *.o
 *.ali
 b__*

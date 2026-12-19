@@ -1,0 +1,14 @@
+--  SPDX-License-Identifier: 0BSD
+
+with "config/ada_bench_config.gpr";
+
+project Ada_Bench is
+   for Source_Dirs use ("src");
+   for Object_Dir  use "obj";
+   for Exec_Dir    use "bin";
+   for Main        use ("bench_ada_json.adb", "bench_gnatcoll_json.adb");
+
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2012", "-O2", "-gnatn", "-gnatwa");
+   end Compiler;
+end Ada_Bench;
