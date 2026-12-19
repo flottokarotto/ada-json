@@ -15,7 +15,29 @@ Reproducible side-by-side benchmark comparing **`Ada_JSON`** against **`GNATCOLL
 ./benchmarks/run.sh
 ```
 
-The script generates the workloads into `benchmarks/data/`, downloads pinned third-party sources (`cJSON v1.7.19`, `yyjson 0.13.0`, `nlohmann/json v3.12.0`, `simdjson v5.4.1`) if not yet present, compiles all benchmarks at `-O2` (Ada with `-gnatn`), and runs them sequentially.
+The script generates the workloads into `benchmarks/data/`, downloads pinned third-party sources (`cJSON v1.7.19`, `yyjson 0.13.0`, `nlohmann/json v3.12.0`, `simdjson v5.4.1`) if not yet present, compiles all benchmarks at `-O2` (Ada with `-gnatn`), runs them sequentially, and prints a checksum-verified **1..100 ranking** via `benchmarks/score.py`.
+
+## Scoring System (1..100 Points)
+
+`benchmarks/score.py` assigns a log-scaled score per metric from `1` (slowest) to `100` (fastest):
+
+`score(t) = 1 + 99 * (log(t_max) - log(t)) / (log(t_max) - log(t_min))`
+
+- **Parse:** mean of `A_Parse`, `B_Parse`, `C_Parse`
+- **Lookup:** mean of `A_Lookup`, `B_Lookup10k`
+- **Write:** mean of `A_Write`, `B_Write`, `C_Write` (`n/a` for read-only parsers)
+- **Overall:** mean of the available category scores (rounded to `1..100`).
+
+### Reference Ranking (AMD Ryzen 7 3700X, GCC/GNAT 16.1.0, `-O2`)
+
+| Rang | Bibliothek | Gesamt | Parse | Lookup | Write | Hinweis |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | `yyjson 0.13.0` | **83** | 90 | 58 | 100 | |
+| 2 | `simdjson v5.4.1` | **74** | 99 | 49 | n/a | read-only (ohne Write) |
+| 3 | `nlohmann/json v3.12.0` | **40** | 15 | 80 | 26 | |
+| 4 | **`Ada_JSON`** | **39** | 15 | 67 | 35 | |
+| 5 | `GNATCOLL.JSON` | **25** | 4 | 64 | 6 | |
+| 6 | `cJSON v1.7.19` | **17** | 28 | 1 | 23 | |
 
 ## Workloads
 
